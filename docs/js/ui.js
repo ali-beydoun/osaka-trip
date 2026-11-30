@@ -5,7 +5,7 @@ import {
   DAY_TYPE, LOAD, MODE, KINDS, HALAL_STATUS, HALAL_KEY, MEAL_LABEL, dietKey, walkCaption, resolveNow, tripPhase,
   allPlaces, foodCategories, halalPlaces, prayerRooms, defaultHalalGroup, dayHalalGroups, fill, searchPlaces, parseHM,
   confirmedBookings, confirmedBookingsForDay, confirmedBookingForPlace, bookingZoneIndex, formatGuests,
-  activeToBookItems, toBookCaption, activeDayOpen, activeDayDecisions, flowZoneIndex, flowBookingIndex, dayTravelSlot, normKey,
+  flowZoneIndex, flowBookingIndex, dayTravelSlot, normKey,
   dayForwardSummary, zonePrimaryDestination,
 } from './model.js';
 
@@ -554,15 +554,13 @@ function placeRow(it, v) {
   const priorityBadge = it.badge ? chip(it.badge, /core/i.test(it.badge) ? 'next' : 'plain') : null;
   const badge = it.status ? halalChip(it.status) : it.kind === 'eat' && it.for_b ? dietChip(it.for_b) : null;
   const accessBadge = it.kind === 'prayer' && it.access ? chip(it.access, /patron/i.test(it.access) ? 'ev ev-claim' : 'plain') : null;
-  const bookHint = !cb && it.kind === 'eat' && it.booking
-    ? (/^walk[- ]?in|^not needed|^no\b/i.test(it.booking.trim()) ? chip('Walk-in OK', 'plain')
-      : /required|\d+\s*days?\s*ahead|book ahead/i.test(it.booking) ? chip('Book ahead', 'plain') : null)
-    : null;
+  const walkIn = !cb && it.kind === 'eat' && /^(?:walk[- ]?in|not needed|no (?:reservation|booking) (?:needed|required))/i.test(it.booking?.trim() || '')
+    ? chip('Walk-in OK', 'plain') : null;
   const forBadge = it.kind === 'shop' && it.for ? chip(fill(ctx.trip, `For ${it.for}`), 'plain') : null;
   const notesBadge = (it.look_for || it.entry_tip) && ['stops', 'eat', 'sweet', 'shop'].includes(it.kind)
     ? chip(it.entry_tip ? 'Lift & entry tips' : 'Field tips', 'plain')
     : null;
-  const chips = [confBadge, priorityBadge, badge, accessBadge, bookHint, forBadge, notesBadge].filter(Boolean);
+  const chips = [confBadge, priorityBadge, badge, accessBadge, walkIn, forBadge, notesBadge].filter(Boolean);
   const selected = route().params.get('p') === it.id;
   const sub = it.kind === 'prayer' ? [it.area, it.where] : it.kind === 'halal' ? [it.area, it.cuisine] : [];
   const facts = ['stops', 'eat', 'sweet', 'shop', 'bakery', 'halal'].includes(it.kind)
@@ -625,7 +623,7 @@ function placeDetail(it) { // S7: the row expanded, with immediate curbside acti
     kv('Price', it.price || it.cost),
     kv('Walk', walkCaption(it)),
     kv('Seats', it.seats),
-    !cb ? kv('Booking', it.booking) : null,
+    !cb && /^walk[- ]?in/i.test(it.booking || '') ? kv('Walk-in', it.booking) : null,
   ], 'kv-list');
   const secondaryRows = [
     kv('Cuisine', it.cuisine),
@@ -807,49 +805,7 @@ function confirmedBookingCard(b, { day, v = route().path, showDayLink = false, i
     bookingReferenceDisclosure(b));
 }
 
-// ---------------------------------------------------------------- To book & confirmed reservations
-function toBook() { return activeToBookItems(ctx.trip); }
 function dayOf(iso) { return ctx.trip.days.find((d) => d.iso === iso); }
-
-function bookRow(it) {
-  const key = `booked:${it.id}`;
-  const done = ctx.prefs[key] === true;
-  const d = dayOf(it.day);
-  const id = `bk-${it.id}`;
-  return h('li', { class: `book-row ${done ? 'is-done' : ''}` },
-    h('span', { class: 'check' }, h('input', { type: 'checkbox', id, class: 'book-check', checked: done, 'data-key': id, onchange: (e) => { lastFocus = id; ctx.setPref(key, e.target.checked); draw(); } }), icon('check')),
-    h('label', { for: id, class: 'row-text' },
-      h('span', { class: 'row-title' }, it.title),
-      h('span', { class: 'row-sub' }, [d ? d.date : it.day, it.deadline ? `book by ${it.deadline}` : ''].filter(Boolean).join(' \u00b7 ')),
-      h('span', { class: 'row-meta' }, it.detail),
-      h('span', { class: 'row-meta' }, done ? 'Marked booked on this device' : 'Not booked yet')),
-    d ? link(`days/${d.iso}`, { class: 'row-go', 'aria-label': `Open ${d.date}` }, icon('calendar')) : null);
-}
-
-function toBookView() {
-  const confirmed = confirmedBookings(ctx.trip);
-  const items = toBook();
-  const needs = items.filter((x) => x.need === 'needs');
-  const optional = items.filter((x) => x.need !== 'needs');
-  return [
-    h('p', { class: 'caption' }, toBookCaption(ctx.trip)),
-    confirmed.length ? grouped([pushRow('info/bookings', 'Confirmed reservations', `${confirmed.length} confirmed in trip plan`)]) : null,
-    needs.length ? section('Needs booking', grouped(needs.map(bookRow), 'book-list')) : null,
-    optional.length ? section('Can be booked if you choose it', h('details', { class: 'disclosure' }, h('summary', null, `${optional.length} ${optional.length === 1 ? 'restaurant that takes' : 'restaurants that take'} bookings`), grouped(optional.map(bookRow), 'book-list'))) : null,
-    !needs.length && !optional.length ? h('p', { class: 'empty' }, 'Nothing left on the booking list.') : null,
-    h('p', { class: 'caption' }, 'Ticks are saved on this device only. Tell the trip app owner what you booked so the plan can be updated for everyone.'),
-  ];
-}
-
-function notBookedNote(iso, prefix = 'Not booked yet: ') {
-  const open = toBook().filter((x) => x.day === iso && x.need === 'needs' && ctx.prefs[`booked:${x.id}`] !== true);
-  if (!open.length) return null;
-  return h('div', { class: 'callout warn callout-action' },
-    icon('warning'),
-    h('div', { class: 'callout-body' },
-      h('p', { class: 'callout-text' }, h('strong', null, prefix), open.map((x) => x.title).join('; ')),
-      link('info/to-book', { class: 'text-btn small' }, icon('listRect'), h('span', null, 'Open booking list'))));
-}
 
 // ---------------------------------------------------------------- Today (S2, S3, S4)
 function viewToday(r) {
@@ -861,7 +817,6 @@ function viewToday(r) {
   let main;
   if (ph.phase === 'before') {
     const confirmed = confirmedBookings(t);
-    const pendingNeeds = toBook().filter((x) => x.need === 'needs');
     main = [
       h('section', { class: 'hero', 'aria-label': 'Countdown' },
         h('p', { class: 'hero-number' }, String(ph.daysToGo)),
@@ -869,11 +824,9 @@ function viewToday(r) {
         h('p', { class: 'meta' }, `${t.days[0].date} to ${t.days[t.days.length - 1].date}, Tokyo time`)),
       documentShortcut(),
       confirmed.length ? section('Confirmed', h('div', { class: 'bookings-stack' }, confirmed.map((b) => confirmedBookingCard(b, { day: dayOf(b.day), v: 'today', showDayLink: true })))) : null,
-      pendingNeeds.length ? section('To book', grouped(pendingNeeds.slice(0, 6).map(bookRow), 'book-list'), link('info/to-book', { class: 'text-btn' }, 'All bookings to make')) : null,
-      docSection('next-up', 'Next up'),
       section('First day', tomorrowCard(day)),
       section('Week overview', grouped(t.days.map(dayRow), 'days-list week-overview')),
-      section('Before you go', grouped([pushRow('info/bookings', 'Bookings'), pushRow('info/getting-around', 'Getting around'), pushRow('info/shopping-and-tax-refunds', 'Tax-free shopping')])),
+      section('Before you go', grouped([pushRow('info/bookings', 'Confirmed bookings'), pushRow('info/getting-around', 'Getting around'), pushRow('info/shopping-and-tax-refunds', 'Tax-free shopping')])),
     ];
   } else if (ph.phase === 'after') {
     main = [section(null, h('p', { class: 'body' }, 'The trip is over. Every day is still here to look back on.')), link('days', { class: 'btn btn-filled' }, 'Open Days')];
@@ -891,7 +844,6 @@ function viewToday(r) {
 function tomorrowCard(d) {
   const t = ctx.trip;
   const fp = dayForwardSummary(t, d);
-  const openText = activeDayOpen(t, d);
   const z0 = d.zones?.[0];
   const topWatch = d.watch_outs?.[0] || '';
   return link(`days/${d.iso}`, { class: 'day-card tomorrow-card', 'data-key': `card-${d.iso}` },
@@ -902,14 +854,12 @@ function tomorrowCard(d) {
       h('span', { class: 'row-sub' }, fp.area),
       z0 ? h('span', { class: 'row-facts' }, `Starts: ${z0.time} \u00b7 ${z0.name}`) : null,
       fp.corePlan ? h('span', { class: 'row-facts plan-line plan-core' }, h('strong', null, 'Core plan: '), fp.corePlan) : null,
-      fp.tentative.length ? h('span', { class: 'row-facts plan-line plan-tentative' }, h('strong', null, 'Tentative / optional: '), fp.tentative.join(' \u00b7 ')) : null,
       fp.confirmed.length ? h('span', { class: 'row-facts plan-line plan-confirmed' }, h('strong', null, 'Confirmed: '), fp.confirmed.map((b) => [b.time, b.venue].filter(Boolean).join(' \u00b7 ')).join('; ')) : null,
       h('span', { class: 'row-chips' },
         typeChip(d.type),
         chip(LOAD[d.load], 'plain'),
         d.walk ? chip(`Walking: ${d.walk}`, 'plain', 'figureWalk') : null,
         ...fp.confirmed.map((b) => chip(['Confirmed', b.time, b.venue].filter(Boolean).join(' \u00b7 '), 'ev ev-certified', 'checkCircle')),
-        openText ? chip('To decide', 'decide', 'question') : null,
         d.type === 'shop' ? chip('Carry physical passports', 'plain') : null),
       topWatch ? h('span', { class: 'row-meta clamp' }, topWatch) : null),
     icon('chevronRight', null, 'chevron'));
@@ -921,7 +871,6 @@ function dayRow(d) {
   const today = now().iso === d.iso;
   const r = route();
   const fp = dayForwardSummary(ctx.trip, d);
-  const openText = activeDayOpen(ctx.trip, d);
   return h('li', { class: `row day-row ${today ? 'is-today' : ''}` },
     link(`days/${d.iso}`, { class: 'row-link', 'aria-current': r.tab === 'days' && (r.sub[0] || (!isCompact() && t0(d))) === d.iso ? 'page' : null, 'data-key': `day-${d.iso}` },
       h('span', { class: 'day-badge' }, h('span', { class: 'day-num' }, d.n), h('span', { class: 'day-k', lang: 'ja' }, d.k)),
@@ -930,13 +879,11 @@ function dayRow(d) {
         h('span', { class: 'row-title' }, fp.title),
         h('span', { class: 'row-sub' }, fp.area),
         fp.corePlan ? h('span', { class: 'row-facts plan-line plan-core' }, h('strong', null, 'Core: '), fp.corePlan) : null,
-        fp.tentative.length ? h('span', { class: 'row-facts plan-line plan-tentative' }, h('strong', null, 'Optional: '), fp.tentative.join(' \u00b7 ')) : null,
         fp.confirmed.length ? h('span', { class: 'row-facts plan-line plan-confirmed' }, h('strong', null, 'Confirmed: '), fp.confirmed.map((b) => [b.time, b.venue].filter(Boolean).join(' \u00b7 ')).join('; ')) : null,
         h('span', { class: 'row-chips' },
           typeChip(d.type),
           chip(LOAD[d.load], 'plain'),
-          fp.confirmed.length ? chip(fp.confirmed.length > 1 ? `${fp.confirmed.length} confirmed` : 'Confirmed', 'ev ev-certified', 'checkCircle') : null,
-          openText ? chip('To decide', 'decide', 'question') : null)),
+          fp.confirmed.length ? chip(fp.confirmed.length > 1 ? `${fp.confirmed.length} confirmed` : 'Confirmed', 'ev ev-certified', 'checkCircle') : null)),
       icon('chevronRight', null, 'chevron')));
 }
 
@@ -970,13 +917,11 @@ function rhythm(selected) {
   const t = ctx.trip;
   const today = now().iso;
   const strip = h('ol', { class: 'rhythm-strip', 'aria-label': 'Trip at a glance' }, t.days.map((d, i) => {
-    const openText = activeDayOpen(t, d);
     return h('li', { class: `rhythm-day t-${d.type} ${d.wkd ? 'wkd' : ''} ${d.iso === today ? 'is-today' : ''}` },
-      link(`days/${d.iso}`, { 'aria-label': `${d.date}: ${d.title}. ${DAY_TYPE[d.type]}, ${LOAD[d.load]}${openText ? ', to decide' : ''}${d.iso === today ? ', today' : ''}`, 'aria-current': i === selected ? 'page' : null, tabindex: i === Math.max(0, selected) ? '0' : '-1', 'data-key': `rhythm-${d.iso}` },
+      link(`days/${d.iso}`, { 'aria-label': `${d.date}: ${d.title}. ${DAY_TYPE[d.type]}, ${LOAD[d.load]}${d.iso === today ? ', today' : ''}`, 'aria-current': i === selected ? 'page' : null, tabindex: i === Math.max(0, selected) ? '0' : '-1', 'data-key': `rhythm-${d.iso}` },
         h('span', { class: 'rhythm-k', lang: 'ja', 'aria-hidden': 'true' }, d.k),
         h('span', { class: 'rhythm-track', 'aria-hidden': 'true' }, h('span', { class: 'rhythm-bar', 'data-load': d.load })),
-        h('span', { class: 'rhythm-n', 'aria-hidden': 'true' }, d.n),
-        openText ? h('span', { class: 'rhythm-open', 'aria-hidden': 'true' }) : null));
+        h('span', { class: 'rhythm-n', 'aria-hidden': 'true' }, d.n)));
   }));
   strip.addEventListener('keydown', (e) => {
     const links = [...strip.querySelectorAll('a')];
@@ -992,7 +937,6 @@ function rhythm(selected) {
     h('h2', { class: 'group-title' }, 'Trip at a glance'),
     h('div', { class: 'rhythm-scroll' }, strip),
     h('ul', { class: 'legend', 'aria-label': 'Legend' }, Object.entries(DAY_TYPE).map(([k, v]) => h('li', null, h('span', { class: `type-dot t-${k}`, 'aria-hidden': 'true' }), v)),
-      h('li', null, h('span', { class: 'rhythm-open legend-open', 'aria-hidden': 'true' }), 'To decide'),
       h('li', null, 'Bar height: how full the day is')));
 }
 
@@ -1020,12 +964,7 @@ function spaRow(s, dayIso = '', idx = 0) {
   const v = ctx.route.v || (dayIso ? `days/${dayIso}` : 'today');
   const line = (lbl, val, cls = 'row-facts') => val ? h('span', { class: cls }, h('strong', null, `${lbl}: `), val) : null;
   const actions = [];
-  if (s.source && s.booking_url && s.source === s.booking_url) {
-    actions.push(ext(s.booking_url, [icon('link'), h('span', null, `Source & booking (${sourceLabel(s.booking_url)})`)], { class: 'text-btn small' }));
-  } else {
-    if (s.source) actions.push(ext(s.source, [icon('link'), h('span', null, `Source (${sourceLabel(s.source)})`)], { class: 'text-btn small' }));
-    if (s.booking_url) actions.push(ext(s.booking_url, [icon('link'), h('span', null, `Book (${sourceLabel(s.booking_url)})`)], { class: 'text-btn small' }));
-  }
+  if (s.source) actions.push(ext(s.source, [icon('link'), h('span', null, `Source (${sourceLabel(s.source)})`)], { class: 'text-btn small' }));
   if (dayIso && (s.jp || s.address_jp || s.area)) {
     actions.push(link(withParam(v, 'taxi', `spa:${dayIso}:${idx}`), { class: 'text-btn small', 'data-key': `spa-drv-${dayIso}-${idx}`, 'aria-label': `Driver and walk-in card for ${s.name}` },
       icon('car'), h('span', null, 'Driver & walk-in card')));
@@ -1043,7 +982,7 @@ function spaRow(s, dayIso = '', idx = 0) {
         line('Menu', s.price),
         line('Hours', s.hours),
         line('Rooms', s.attendance),
-        line('Walk-in / booking', s.booking),
+        line('Walk-in', s.booking),
         line('Notes', s.caveat, 'row-meta'),
         actions.length ? h('span', { class: 'spa-actions' }, ...actions) : null)),
     q ? ext(dirUrl(q, s.mode || 'walking'), icon('arrowOut'), { class: 'row-go', 'aria-label': `Directions to ${s.name}` }) : null);
@@ -1196,14 +1135,12 @@ function dayDetail(d, i, v = `days/${d.iso}`) {
           link(withParam(v, 'taxi', 'hotel'), { class: 'btn btn-gray btn-small' }, icon('car'), h('span', null, 'Hotel driver screen')))) : null));
   }
   const notesList = [...looseFlow.filter((f) => f.timeline_slot == null).map((f) => f.text),
-    ...[d.rain_plan].flat().filter(Boolean), ...(d.watch_outs || []), ...activeDayDecisions(t, d)];
+    ...[d.rain_plan].flat().filter(Boolean), ...(d.watch_outs || [])];
   const notes = dayDisclosure('Day notes & sources', [
     notesList.length ? h('ul', { class: 'bullets' }, notesList.map((text) => h('li', null, text))) : null,
     d.route_strategy ? h('p', { class: 'body' }, d.route_strategy) : null,
     d.pacing ? h('p', { class: 'body' }, d.pacing) : null,
-    activeDayOpen(t, d) ? h('p', { class: 'body' }, activeDayOpen(t, d)) : null,
     d.logistics?.length ? grouped(d.logistics.map((x) => kvStack(x.label, x.value)), 'kv-list') : null,
-    d.tentative?.length ? h('ul', { class: 'bullets' }, d.tentative.map((s) => h('li', null, s))) : null,
     dayAreaBar(d),
     d.sources?.length ? h('ul', { class: 'sources' }, [...new Set(d.sources)].map((s) => h('li', null, ext(s, sourceLabel(s))))) : null,
   ]);
@@ -1224,7 +1161,6 @@ function dayDetail(d, i, v = `days/${d.iso}`) {
       zones.map((zone, index) => h('option', { value: String(index) }, zone.name))),
       icon('chevronDown')) : null,
     i === 0 || i === t.days.length - 1 ? documentShortcut() : null),
-    notBookedNote(d.iso),
     h('ol', { class: 'day-timeline', 'aria-label': 'Day itinerary' }, steps),
     spaZone < 0 ? spa : null,
     notes);
@@ -1420,11 +1356,6 @@ const PLACED = new Set(['next-up', 'decisions', 'what-we-want', 'sources', 'know
 
 function docSec(id) { return ctx.trip.doc.sections.find((s) => s.id === id); }
 
-function docSection(id, title) {
-  const s = docSec(id);
-  return s && s.md.trim() ? section(title || s.title, h('div', { class: 'doc' }, markdown(s.md, { onTask: taskToggle }))) : null;
-}
-
 function taskToggle(id, doneInSource, label) { // S2: ticks are stored on this device only
   const key = `task:${id}`;
   const done = ctx.prefs[key] ?? doneInSource;
@@ -1436,18 +1367,18 @@ function guides() {
 }
 
 function infoTitle(id) {
-  const fixed = { documents: 'Documents', 'to-book': 'To book', hotel: 'Hotel', 'getting-around': 'Getting around', bookings: 'Bookings', airport: 'Airport day', 'shopping-and-tax-refunds': 'Tax-free shopping', guides: 'Guides', decisions: 'Decisions', 'next-up': 'Next up', 'what-we-want': 'What we want', sources: 'Sources', app: 'App', taxi: 'Taxi card' };
+  const fixed = { documents: 'Documents', hotel: 'Hotel', 'getting-around': 'Getting around', bookings: 'Confirmed bookings', airport: 'Airport day', 'shopping-and-tax-refunds': 'Tax-free shopping', guides: 'Guides', sources: 'Sources', app: 'App', taxi: 'Taxi card' };
   if (fixed[id]) return fixed[id];
   const s = docSec(id);
   return s ? s.title : 'Info';
 }
 
 function viewInfo(r) {
-  const id = r.sub[0];
+  const id = ['to-book', 'decisions', 'next-up', 'what-we-want'].includes(r.sub[0]) ? undefined : r.sub[0];
   const ho = ctx.trip.hotel;
   const hoJp = [ho.name_jp, ho.address_jp].filter(Boolean).join(' ');
   const hasBookings = confirmedBookings(ctx.trip).length > 0;
-  const rows = (ids) => grouped(ids.filter((x) => ['hotel', 'airport', 'guides', 'app', 'to-book'].includes(x) || (x === 'bookings' && hasBookings) || (docSec(x) && docSec(x).md.trim())).map((x) => pushRow(`info/${x}`, infoTitle(x))));
+  const rows = (ids) => grouped(ids.filter((x) => ['hotel', 'airport', 'guides', 'app'].includes(x) || (x === 'bookings' && hasBookings) || (docSec(x) && docSec(x).md.trim())).map((x) => pushRow(`info/${x}`, infoTitle(x))));
   const curbsideCard = !id ? h('div', { class: 'card next-step-card info-curb-card' },
     h('p', { class: 'eyebrow' }, 'Hotel & curbside'),
     h('p', { class: 'next-step-title' }, ho.name || 'Hotel'),
@@ -1462,8 +1393,8 @@ function viewInfo(r) {
     section('Stay', grouped([pushRow('info/hotel', 'Hotel', ctx.trip.hotel.name),
       h('li', { class: 'row' }, link('info/taxi', { class: 'row-link', 'data-key': 'show-taxi' }, h('span', { class: 'row-text' }, h('span', { class: 'row-title tint' }, 'Show taxi card')), icon('car', null, 'chevron'))),
       h('li', { class: 'row' }, ext(dirUrl(ctx.trip.hotel.maps_query, hotelReturnMode(null)), [h('span', { class: 'row-text' }, h('span', { class: 'row-title tint' }, 'Back to the hotel')), icon('arrowOut', null, 'chevron')], { class: 'row-link' }))])),
-    section('Travel', rows(['to-book', 'bookings', 'getting-around', 'airport', 'shopping-and-tax-refunds'])),
-    section('Plan', rows(['guides', 'decisions', 'next-up', 'what-we-want', 'sources'])),
+    section('Travel', rows(['bookings', 'getting-around', 'airport', 'shopping-and-tax-refunds'])),
+    section('Reference', rows(['guides', 'sources'])),
     section('App', rows(['app'])),
   ];
   if (!id) return { title: 'Info', main: list, place: findPlace(r.params.get('p')) };
@@ -1473,7 +1404,6 @@ function viewInfo(r) {
   else if (id === 'app') main = appSettings();
   else if (id === 'airport') main = airportDay();
   else if (id === 'documents') main = documentsView();
-  else if (id === 'to-book') main = toBookView();
   else if (id === 'bookings') main = bookingsView();
   else if (id === 'guides') main = r.sub[1] ? docView(r.sub[1]) : grouped(guides().map((s) => pushRow(`info/guides/${s.id}`, s.title)));
   else main = docView(id);

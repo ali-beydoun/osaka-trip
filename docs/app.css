@@ -263,8 +263,6 @@ body.just-unlocked .shell { animation: fade-in var(--dur-base) var(--ease-decele
 .t-sight .rhythm-bar { background: var(--type-sight); }
 .t-rest .rhythm-bar { background: var(--type-rest); }
 .rhythm-n { display: grid; place-items: center; min-width: 26px; height: 26px; border-radius: var(--radius-pill); font-size: var(--fs-caption1); font-weight: var(--fw-semibold); }
-.rhythm-open { position: absolute; top: var(--space-2); right: var(--space-2); width: 8px; height: 8px; border-radius: 50%; background: var(--tint); }
-.legend-open { position: static; display: inline-block; }
 .legend { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); margin: var(--space-4) 0 0; padding: 0 var(--space-5); list-style: none; color: var(--label-secondary); font-size: var(--fs-caption1); }
 .legend li { display: inline-flex; align-items: center; gap: var(--space-2); }
 .days-list .row-chips { margin-top: var(--space-1); }
@@ -485,14 +483,9 @@ html[data-ax] .md-row-fields { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* To book */
-.book-list > li.book-row { display: flex; align-items: flex-start; gap: var(--space-4); min-height: var(--hit); padding: var(--cell-pad-y) var(--cell-pad-x); }
 
-.book-row label { cursor: pointer; }
-.book-row.is-done .row-title { color: var(--label-secondary); text-decoration: line-through; }
-.book-row .row-go { margin-right: calc(var(--space-2) * -1); }
 .callout.warn { background: var(--yellow-soft); }
 .callout.warn > .icon { color: var(--yellow-text); }
-.callout-action { align-items: center; }
 .callout-body { display: flex; flex: 1; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-4); min-width: 0; }
 .callout-text { margin: 0; }
 .callout-body .text-btn { min-width: var(--hit); }

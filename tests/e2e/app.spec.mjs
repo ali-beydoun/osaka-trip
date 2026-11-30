@@ -160,7 +160,7 @@ test.describe('unlocked app', () => {
     await expect(page.locator('.booking-card')).toHaveCount(2);
     await expect(page.locator('.booking-card').nth(0)).toContainText('Sample Tempura Counter');
     await expect(page.locator('.booking-card').nth(1)).toContainText('Sample Kaiseki Pavilion');
-    await expect(page.getByText('Sample task one')).toBeVisible();
+    await expect(page.getByText('Sample task one')).toHaveCount(0);
   });
 
   test('days list, calm day detail hierarchy, previous and next', async ({ page }, testInfo) => {
@@ -188,7 +188,7 @@ test.describe('unlocked app', () => {
     await expect(page.getByText('Sample Day Spa')).toBeVisible();
     await expect(page.getByText('Walk-in inquiry only · Same-day availability unconfirmed')).toBeVisible();
     await expect(page.getByText('Both can attend in private rooms.')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Source & booking (example.com)' })).toHaveCount(1);
+    await expect(page.getByRole('link', { name: 'Source (example.com)' })).toHaveCount(1);
     await expect(page.locator('.spa-item .chip.ev-certified')).toHaveCount(0);
     await page.getByRole('link', { name: /Driver and walk-in card for Sample Day Spa/ }).click();
     const spaDriver = page.getByRole('dialog', { name: 'Driver card: Sample Day Spa' });
@@ -261,7 +261,7 @@ test.describe('unlocked app', () => {
     // Day 1 has no confirmed bookings (unbooked entry is ignored) and keeps genuine pending transfer alert
     await page.goto(url('days/2030-05-07'));
     await expect(page.locator('.booking-card')).toHaveCount(0);
-    await expect(page.locator('.callout.warn')).toContainText('Not booked yet: Sample airport transfer in');
+    await expect(page.getByText(/Not booked yet/)).toHaveCount(0);
     await expect(page.locator('section.zone details.disclosure[open]')).toHaveCount(0);
     await shot(page, testInfo, 'day-no-booking');
 
@@ -342,11 +342,6 @@ test.describe('unlocked app', () => {
     await expect(taxi).toHaveCount(0);
     await page.goto(url('info/getting-around'));
     await expect(page.locator('.md-row-title')).toContainText('A to B');
-    await page.goto(url('info/next-up'));
-    const task = page.getByRole('checkbox', { name: 'Sample task one' });
-    await task.check();
-    await page.reload();
-    await expect(page.getByRole('checkbox', { name: 'Sample task one' })).toBeChecked();
   });
 
   test('tab bar or top tabs reach every destination, re-tap pops to root', async ({ page }) => {
@@ -361,7 +356,7 @@ test.describe('unlocked app', () => {
   });
 
   test('no horizontal page scroll on any destination', async ({ page }) => {
-    for (const v of ['today', 'days', 'days/2030-05-07', 'days/2030-05-08', 'food/halal', 'food/bakeries', 'places', 'info', 'info/bookings', 'info/to-book', 'info/getting-around', 'info/app']) {
+    for (const v of ['today', 'days', 'days/2030-05-07', 'days/2030-05-08', 'food/halal', 'food/bakeries', 'places', 'info', 'info/bookings', 'info/getting-around', 'info/app']) {
       await page.goto(url(v));
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, v).toBeLessThanOrEqual(1);
@@ -385,8 +380,7 @@ test.describe('unlocked app', () => {
       ['days/2030-05-08', 'Sample day 2'],
       ['food/halal', 'Food'],
       ['places', 'Places'],
-      ['info/bookings', 'Bookings'],
-      ['info/to-book', 'To book'],
+      ['info/bookings', 'Confirmed bookings'],
     ]) {
       await page.goto(url(v));
       await expect(page.locator('#view-title')).toHaveText(title);
@@ -471,14 +465,6 @@ test.describe('appearance', () => {
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light');
   });
 
-  test('round check controls keep checkbox semantics', async ({ page }) => {
-    await unlock(page);
-    await page.goto(url('info/to-book'));
-    const box = page.getByRole('checkbox').first();
-    await expect(box).not.toBeChecked();
-    await box.click();
-    await expect(page.getByRole('checkbox').first()).toBeChecked();
-  });
 });
 
 test('list column never scrolls sideways (chip row stays inside it)', async ({ page }, testInfo) => {
@@ -569,7 +555,7 @@ test.describe('text size (Y2, emulated)', () => {
   for (const px of [20, 28]) {
     test(`root text at ${px}px: no horizontal scroll, layouts stack`, async ({ page }) => {
       await unlock(page);
-      for (const v of ['today', 'days/2030-05-08', 'food/halal', 'places', 'info/bookings', 'info/to-book', 'info/getting-around', 'info/app']) {
+      for (const v of ['today', 'days/2030-05-08', 'food/halal', 'places', 'info/bookings', 'info/getting-around', 'info/app']) {
         await page.goto(url(v));
         await page.evaluate((size) => { document.documentElement.style.setProperty('font-size', `${size}px`, 'important'); }, px);
         await page.waitForTimeout(150); // ResizeObserver probe, no resize event (Dynamic Type)
@@ -596,26 +582,19 @@ test('no uncaught errors through unlock and rapid navigation', async ({ page }) 
   expect(errors).toEqual([]);
 });
 
-test('to book: scoped suppression, updated confirmation caption and device-only ticks', async ({ page }, testInfo) => {
+test('settled trip removes planning prompts and preserves confirmed reservations', async ({ page }) => {
   await unlock(page);
-  const warn = page.locator('.callout.warn').first();
-  await expect(warn).toContainText('Not booked yet: Sample Fish Bar ba');
-  await expect(warn).not.toContainText('Sample Splurge Kappo');
-  await expect(warn).not.toContainText('Sample Tempura Counter');
-  await page.goto(url('info/to-book'));
-  await expect(page.getByText('Flights, hotels and confirmed reservations are already booked. Nothing on the list below is booked yet.')).toBeVisible();
-  await expect(page.getByText('Only the flights and hotels are booked.')).toHaveCount(0);
-  await expect(page.getByText('2 confirmed in trip plan')).toBeVisible();
-  await expect(page.getByText('Sample Splurge Kappo')).toHaveCount(0);
-  await expect(page.getByText('Sample Tempura Counter')).toHaveCount(0);
-  await shot(page, testInfo, 'to-book');
-  const tick = page.getByRole('checkbox', { name: /Sample Fish Bar ba/ });
-  await tick.click();
-  await expect(page.getByRole('checkbox', { name: /Sample Fish Bar ba/ })).toBeChecked();
-  await page.goto(url('days/2030-05-08'));
-  await expect(page.locator('.callout.warn')).toHaveCount(0);
-  await page.goto(url('today', 'asof=2030-05-03'));
-  await expect(page.getByRole('checkbox', { name: /Sample airport transfer in/ })).not.toBeChecked();
+  for (const view of ['today', 'days', 'days/2030-05-09', 'info']) {
+    await page.goto(url(view));
+    await expect(page.getByText(/Not booked yet|To decide|To book/)).toHaveCount(0);
+  }
+  for (const view of ['info/to-book', 'info/decisions', 'info/next-up', 'info/what-we-want']) {
+    await page.goto(url(view));
+    await expect(page).toHaveTitle('Info · Osaka Trip');
+    await expect(page.getByRole('link', { name: 'Confirmed bookings' })).toBeVisible();
+  }
+  await page.getByRole('link', { name: 'Confirmed bookings' }).click();
+  await expect(page.locator('.booking-card')).toHaveCount(2);
 });
 
 test('door-to-door travel cards separate Directions from here vs Point-to-point, render ordered steps, inline train booking, taxi last mile and Maps preferences', async ({ page }) => {
@@ -684,7 +663,7 @@ test('door-to-door travel cards separate Directions from here vs Point-to-point,
     .toHaveAttribute('href', 'https://maps.apple.com/?saddr=Sample%20Hotel%20Osaka&daddr=Sample%20Park%20Station&dirflg=r');
 });
 
-test('week overview and Tomorrow preview surface core plan, unbooked tentative choices and separate confirmed bookings', async ({ page }) => {
+test('week overview and Tomorrow preview surface the plan and confirmed bookings', async ({ page }) => {
   await unlock(page);
 
   // Pre-trip Today Week overview separates core plan, optional unbooked choices and confirmed bookings
@@ -692,16 +671,13 @@ test('week overview and Tomorrow preview surface core plan, unbooked tentative c
   const preOverview = page.locator('.week-overview');
   await expect(preOverview.locator('.day-row')).toHaveCount(3);
   await expect(preOverview).toContainText('Core: Sample gallery browse and afternoon rest before fixed dinner.');
-  await expect(preOverview).toContainText('Optional: Sample walk-in salon inquiry (unbooked; availability unconfirmed)');
   await expect(preOverview).toContainText('Confirmed: 18:00 · Sample Tempura Counter');
-  await expect(preOverview).toContainText('Optional: Sample covered arcade hop (unbooked; only if energy permits)');
 
   // During-trip Day 1 evening: Tomorrow card previews Day 2 with distinct Core plan, Tentative / optional, and Confirmed lines
   await page.goto(url('today', 'asof=2030-05-07T19:00'));
   const tmr = page.locator('.tomorrow-card');
   await expect(tmr).toContainText('Wed 8 May · Sample browse & optional wellness');
   await expect(tmr).toContainText('Core plan: Sample gallery browse and afternoon rest before fixed dinner.');
-  await expect(tmr).toContainText('Tentative / optional: Sample walk-in salon inquiry (unbooked; availability unconfirmed)');
   await expect(tmr).toContainText('Confirmed: 18:00 · Sample Tempura Counter');
 
   // Days overview list mirrors the same hierarchy
@@ -709,7 +685,6 @@ test('week overview and Tomorrow preview surface core plan, unbooked tentative c
   const daysList = page.locator('.days-list').first();
   await expect(daysList).toContainText('Sample flex & arcade option');
   await expect(daysList).toContainText('Core: Sample garden sunset walk and lunch pavilion.');
-  await expect(daysList).toContainText('Optional: Sample covered arcade hop (unbooked; only if energy permits)');
   await expect(daysList).toContainText('Confirmed: 12:30 · Sample Kaiseki Pavilion');
 });
 
