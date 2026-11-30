@@ -2,11 +2,11 @@
 // Contract: design/05-implementation-contract.md (item ids in comments).
 import { h, ext, icon, markdown } from './dom.js';
 import {
-  DAY_TYPE, LOAD, MODE, FLOW_LEVEL, KINDS, HALAL_STATUS, HALAL_KEY, MEAL_LABEL, dietKey, walkCaption, resolveNow, tripPhase,
-  nowNext, allPlaces, foodCategories, halalPlaces, prayerRooms, defaultHalalGroup, dayHalalGroups, zoneHalalGroup, fill, searchPlaces, parseHM,
+  DAY_TYPE, LOAD, MODE, KINDS, HALAL_STATUS, HALAL_KEY, MEAL_LABEL, dietKey, walkCaption, resolveNow, tripPhase,
+  allPlaces, foodCategories, halalPlaces, prayerRooms, defaultHalalGroup, dayHalalGroups, fill, searchPlaces, parseHM,
   confirmedBookings, confirmedBookingsForDay, confirmedBookingForPlace, bookingZoneIndex, formatGuests,
-  activeToBookItems, toBookCaption, activeDayOpen, activeDayDecisions, flowZoneIndex, flowBookingIndex, normKey,
-  dayTheme, dayForwardSummary, zonePrimaryDestination,
+  activeToBookItems, toBookCaption, activeDayOpen, activeDayDecisions, flowZoneIndex, flowBookingIndex, dayTravelSlot, normKey,
+  dayForwardSummary, zonePrimaryDestination,
 } from './model.js';
 
 const TABS = [
@@ -717,7 +717,7 @@ function toggleRow(label, checked, onChange) {
 function jumpToZone(zi) {
   const el = document.getElementById(`zone-${zi}`);
   if (!el) return;
-  el.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' });
+  (el.closest('.day-timeline-item') || el).scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' });
   el.setAttribute('tabindex', '-1');
   el.focus({ preventScroll: true });
 }
@@ -734,6 +734,8 @@ function jumpToSpa() {
 function jumpToTravel() {
   const el = document.getElementById('day-travel');
   if (!el) return;
+  const details = el.querySelector('details');
+  if (details) details.open = true;
   el.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' });
   el.setAttribute('tabindex', '-1');
   el.focus({ preventScroll: true });
@@ -758,7 +760,7 @@ function bookingReferenceDisclosure(b) {
     links.length ? h('div', { class: 'disclosure-pad booking-ext' }, ...links) : null);
 }
 
-function confirmedBookingCard(b, { day, v = route().path, showDayLink = false } = {}) {
+function confirmedBookingCard(b, { day, v = route().path, showDayLink = false, inTimeline = false } = {}) {
   const d = day || dayOf(b.day);
   const zi = d ? bookingZoneIndex(d, b) : -1;
   const targetName = normKey(b.place_match || b.venue);
@@ -770,10 +772,10 @@ function confirmedBookingCard(b, { day, v = route().path, showDayLink = false } 
   if (showDayLink) {
     links.push(link(zi >= 0 ? `days/${b.day}?z=${zi}` : `days/${b.day}`, { class: 'text-btn small', 'data-key': `bk-day-${b.id || b.day}` },
       icon('calendar'), h('span', null, d ? `${d.date} \u00b7 ${d.title}` : b.day)));
-  } else if (v === 'today') {
+  } else if (!inTimeline && v === 'today') {
     links.push(link(zi >= 0 ? `days/${b.day}?z=${zi}` : `days/${b.day}`, { class: 'text-btn small', 'data-key': `bk-open-${b.id || b.day}` },
       icon('calendar'), h('span', null, zi >= 0 && d ? `In plan: Zone ${zi + 1} (${d.zones[zi].name})` : 'Open day plan')));
-  } else if (zi >= 0 && d) {
+  } else if (!inTimeline && zi >= 0 && d) {
     links.push(h('button', {
       type: 'button',
       class: 'text-btn small booking-jump',
@@ -799,9 +801,9 @@ function confirmedBookingCard(b, { day, v = route().path, showDayLink = false } 
     metaParts.length ? h('p', { class: 'booking-meta' }, metaParts.join(' \u00b7 ')) : null,
     b.kind === 'transfer' && b.notes ? h('p', { class: 'booking-note' }, b.notes) : null,
     fromHereActionRow(b.maps_query || b.venue, b.venue, primaryMode),
-    bkJp ? h('div', { class: 'booking-copy-row' }, copyTextButton(bkJp, 'Copy Japanese', `Copy Japanese name for ${b.venue}`)) : null,
+    !inTimeline && bkJp ? h('div', { class: 'booking-copy-row' }, copyTextButton(bkJp, 'Copy Japanese', `Copy Japanese name for ${b.venue}`)) : null,
     links.length ? h('div', { class: 'booking-links' }, ...links) : null,
-    goButtons(b.maps_query || b.venue, b.venue, primaryMode),
+    !inTimeline ? goButtons(b.maps_query || b.venue, b.venue, primaryMode) : null,
     bookingReferenceDisclosure(b));
 }
 
@@ -876,107 +878,14 @@ function viewToday(r) {
   } else if (ph.phase === 'after') {
     main = [section(null, h('p', { class: 'body' }, 'The trip is over. Every day is still here to look back on.')), link('days', { class: 'btn btn-filled' }, 'Open Days')];
   } else {
-    const nn = nowNext(day, n.minutes);
-    const focus = nn.now ?? nn.next;
-    const watch = day.watch_outs || [];
-    const dayConfirmed = confirmedBookingsForDay(t, day.iso);
-    const openText = activeDayOpen(t, day);
-    const confirmedZones = new Set(dayConfirmed.map((b) => bookingZoneIndex(day, b)).filter((zi) => zi >= 0));
-    const focusZoneBookings = focus !== null && focus !== undefined ? dayConfirmed.filter((b) => bookingZoneIndex(day, b) === focus) : [];
-    const nextZone = nn.now !== null && nn.now !== undefined ? day.zones[nn.now + 1] : null;
-    const isAirportBoundary = ph.index === 0 || ph.index === t.days.length - 1;
-    const restOfWeek = t.days.slice(ph.index + 2);
-    const weekAheadDisclosure = restOfWeek.length ? h('details', { class: 'disclosure week-ahead-disc' },
-      h('summary', null, h('span', { class: 'summary-label' }, `Later this week (${restOfWeek.length} ${restOfWeek.length === 1 ? 'day' : 'days'})`)),
-      grouped(restOfWeek.map(dayRow), 'days-list week-overview')) : null;
-    const tomorrowSection = tomorrow ? section('Tomorrow', tomorrowCard(tomorrow), weekAheadDisclosure) : null;
-    main = [
-      h('div', { class: 'today-head' },
-        h('p', { class: 'eyebrow' }, [day.date, `Day ${ph.index + 1} of ${t.days.length}`, dayTheme(day)].filter(Boolean).join(' \u00b7 ')),
-        h('p', { class: 'today-title' }, day.title),
-        h('p', { class: 'day-place' }, day.place)),
-      focus !== null && focus !== undefined ? zoneNowCard(day, day.zones[focus], nn.now === focus ? 'Now' : 'Next', focus, nextZone, focusZoneBookings)
-        : h('section', { class: 'now-card', 'aria-label': 'Today’s plan' },
-          h('p', { class: 'eyebrow' }, nn.done ? 'Plan done' : 'Today’s plan'),
-          h('p', { class: 'body' }, nn.done ? 'That’s today’s plan done. Time to head back.' : (day.short_summary || day.summary)),
-          fromHereActionRow(
-            nn.done ? (day.home?.maps_query || t.hotel.maps_query) : (day.zones?.[0]?.getting_there?.maps_query || t.hotel.maps_query),
-            nn.done ? (t.hotel.name || 'the hotel') : (day.zones?.[0]?.getting_there?.arrive_at || day.zones?.[0]?.name || 'start of day'),
-            nn.done ? hotelReturnMode(day) : (day.zones?.[0]?.getting_there?.mode || 'transit'),
-            { primaryFilled: true },
-          ),
-          link(`days/${day.iso}`, { class: 'text-btn small', 'data-key': 'now-open-day' }, icon('calendar'), h('span', null, 'Open the full day'))),
-      dayConfirmed.length ? section('Confirmed today', h('div', { class: 'bookings-stack' }, dayConfirmed.map((b) => confirmedBookingCard(b, { day, v: 'today' })))) : null,
-      isAirportBoundary ? documentShortcut() : null,
-      quickActions(day, focus),
-      notBookedNote(day.iso, 'Not booked yet: '),
-      tomorrow ? notBookedNote(tomorrow.iso, 'Tomorrow not booked yet: ') : null,
-      openText ? h('p', { class: 'callout' }, icon('question'), h('span', null, h('strong', null, 'To decide: '), openText)) : null,
-      nn.done ? tomorrowSection : null,
-      section('Rest of today', grouped(day.zones.map((z, i) => {
-        const isPast = nn.done || (nn.now !== null && nn.now !== undefined && i < nn.now);
-        return h('li', { class: `row ${i === nn.now ? 'is-now' : ''} ${isPast ? 'is-past' : ''}`.trim() },
-          link(`days/${day.iso}?z=${i}`, { class: 'row-link', 'data-key': `zone-${i}` },
-            h('span', { class: 'row-time' }, z.time),
-            h('span', { class: 'row-text' }, h('span', { class: 'row-title' }, z.name), h('span', { class: 'row-sub' }, z.purpose)),
-            confirmedZones.has(i) ? chip('Confirmed', 'ev ev-certified', 'checkCircle') : null,
-            i === nn.now ? chip('Now', 'now') : null, icon('chevronRight', null, 'chevron')));
-      }))),
-      watch.length ? section('Watch out', h('ul', { class: 'bullets warn' }, watch.slice(0, 2).map((w) => h('li', null, w))),
-        watch.length > 2 ? h('details', { class: 'disclosure' }, h('summary', null, `${watch.length - 2} more watch-outs`), h('ul', { class: 'bullets warn' }, watch.slice(2).map((w) => h('li', null, w)))) : null) : null,
-      !nn.done ? tomorrowSection : null,
-    ];
+    return {
+      title: 'Today',
+      ownH1: true,
+      main: [dayDetail(day, ph.index, 'today'), tomorrow ? section('Tomorrow', tomorrowCard(tomorrow)) : null],
+      place: findPlace(r.params.get('p')),
+    };
   }
   return { title: 'Today', main, place: findPlace(r.params.get('p')) };
-}
-
-function zoneNowCard(day, z, label, zi = 0, nextZ = null, zBookings = []) {
-  const gt = z.getting_there || {};
-  const isNow = label === 'Now';
-  const zItems = cache.places.filter((p) => p.dayISO === day.iso && p.zone === z.name);
-  const topStops = zItems.filter((p) => p.kind === 'stops').slice(0, 2).map((p) => p.name);
-  const topShop = zItems.filter((p) => p.kind === 'shop').slice(0, 2).map((p) => p.name);
-  const restSpots = zItems.filter((p) => p.kind === 'sweet').slice(0, 2).map((p) => p.name);
-  const inZoneSummary = [
-    topStops.length ? `See: ${topStops.join(', ')}` : '',
-    !topStops.length && topShop.length ? `Shop: ${topShop.join(', ')}` : '',
-    restSpots.length ? `Rest & coffee: ${restSpots.join(', ')}` : '',
-  ].filter(Boolean).join(' \u00b7 ');
-  const nextGt = nextZ?.getting_there || {};
-  const dest = zonePrimaryDestination(ctx.trip, day, zi, { isToday: true, minutes: now().minutes });
-  const heroDest = dest?.query || gt.maps_query || zItems[0]?.maps_query || zItems[0]?.name || z.name;
-  const heroName = dest?.name || gt.arrive_at || z.name;
-  const heroMode = dest?.mode || gt.mode || 'transit';
-  return h('section', { class: 'now-card', 'aria-label': `${label}: ${z.name}` },
-    h('div', { class: 'now-top' }, chip(label, isNow ? 'now' : 'next'), h('span', { class: 'meta nums' }, z.time)),
-    h('p', { class: 'now-title' }, z.name),
-    h('p', { class: 'body' }, z.purpose),
-    zBookings.length ? h('div', { class: 'chips' }, zBookings.map((b) =>
-      chip(['Confirmed', b.time, b.venue].filter(Boolean).join(' \u00b7 '), 'ev ev-certified', 'checkCircle'))) : null,
-    h('p', { class: 'eyebrow now-go-label' }, `Go to: ${heroName}`),
-    fromHereActionRow(heroDest, heroName, heroMode, { primaryFilled: true }),
-    isNow && z.short_route ? h('p', { class: 'meta' }, `Shorter walk: ${z.short_route}`) : null,
-    isNow && inZoneSummary ? h('p', { class: 'meta' }, inZoneSummary) : null,
-    !isNow && gt.how ? metaLine([gt.minutes ? `About ${gt.minutes} min` : '', gt.fare, gt.arrive_at ? `to ${gt.arrive_at}` : '']) : null,
-    isNow && nextZ ? h('div', { class: 'now-next-box' },
-      h('p', { class: 'eyebrow' }, `Next \u00b7 ${nextZ.time}`),
-      h('p', { class: 'now-next-title' }, nextZ.name),
-      nextGt.how ? h('p', { class: 'meta' }, [nextGt.minutes ? `About ${nextGt.minutes} min` : '', nextGt.fare, nextGt.arrive_at ? `to ${nextGt.arrive_at}` : ''].filter(Boolean).join(' \u00b7 ')) : null)
-      : isNow ? h('div', { class: 'now-next-box' }, h('p', { class: 'eyebrow' }, 'Then'), h('p', { class: 'meta' }, day.home?.how || 'Back to the hotel when ready.')) : null,
-    h('div', { class: 'now-actions' },
-      link(`days/${day.iso}?z=${zi}`, { class: 'text-btn small', 'data-key': `now-zone-${zi}` }, icon('calendar'), h('span', null, `Open Zone ${zi + 1} in day plan`)),
-      day.travel_cards?.length ? link(`days/${day.iso}?focus=travel`, { class: 'text-btn small', 'data-key': `now-trv-${day.iso}` }, icon('train'), h('span', null, 'Step-by-step transit')) : null));
-}
-
-function quickActions(day, focusZoneIdx = null) {
-  const t = ctx.trip;
-  const g = zoneHalalGroup(t, day, focusZoneIdx) || defaultHalalGroup(t, day.iso);
-  const curV = ctx.route.v || 'today';
-  return h('nav', { class: 'quick', 'aria-label': 'Quick actions' },
-    ext(dirUrl(t.hotel.maps_query, hotelReturnMode(day)), [icon('bed'), h('span', null, 'Back to the hotel')], { class: 'quick-btn' }),
-    link(`food/halal?g=${g}`, { class: 'quick-btn', 'data-key': 'qa-food' }, icon('fork'), h('span', null, 'Food nearby')),
-    link(`food/halal?g=${g}&focus=prayer`, { class: 'quick-btn', 'data-key': 'qa-prayer' }, icon('moon'), h('span', null, 'Prayer rooms')),
-    link(withParam(curV, 'taxi', 'hotel'), { class: 'quick-btn', 'data-key': 'qa-taxi' }, icon('car'), h('span', null, 'Taxi card')));
 }
 
 function tomorrowCard(d) {
@@ -1087,33 +996,6 @@ function rhythm(selected) {
       h('li', null, 'Bar height: how full the day is')));
 }
 
-function dayJumpStrip(selected) {
-  const t = ctx.trip;
-  const today = now().iso;
-  const scroller = h('div', { class: 'day-strip-scroll' },
-    h('ol', { class: 'day-strip-list' }, t.days.map((d, idx) => {
-      const shortDate = (d.date || '').split(' ').slice(0, 2).join(' ') || d.n;
-      const active = idx === selected;
-      return h('li', null,
-        link(`days/${d.iso}`, {
-          class: `day-pill ${d.iso === today ? 'is-today' : ''}`,
-          'aria-current': active ? 'page' : null,
-          'aria-label': `${d.date}: ${d.title}`,
-          'data-key': `pill-${d.iso}`,
-        },
-        h('span', { class: `type-dot t-${d.type}`, 'aria-hidden': 'true' }),
-        h('span', { class: 'day-pill-date nums' }, shortDate),
-        h('span', { class: 'day-pill-title' }, d.title)));
-    })));
-  queueMicrotask(() => {
-    const activeEl = scroller.querySelector('[aria-current="page"]');
-    if (activeEl && scroller.scrollWidth > scroller.clientWidth) {
-      scroller.scrollLeft = Math.max(0, activeEl.offsetLeft - (scroller.clientWidth - activeEl.offsetWidth) / 2);
-    }
-  });
-  return h('nav', { class: 'day-strip', 'aria-label': 'Jump to day' }, scroller);
-}
-
 function dayAreaBar(d) {
   const t = ctx.trip;
   if (!t.halal || !Array.isArray(t.halal.groups) || !t.halal.groups.length) return null;
@@ -1201,7 +1083,7 @@ function travelStepRow(st, idx) {
         st.ticket_note ? h('span', { class: 'step-ticket-note' }, st.ticket_note) : null) : null));
 }
 
-function taxiAltBox(tx, dayIso, idx, curV) {
+function taxiAltBox(tx) {
   if (!tx) return null;
   const hasPickup = Boolean(tx.pickup_query && tx.pickup_label);
   const hasDrop = Boolean(tx.dropoff_query && tx.dropoff_label);
@@ -1218,316 +1100,198 @@ function taxiAltBox(tx, dayIso, idx, curV) {
     tx.jp_dest ? h('div', { class: 'taxi-alt-jp-wrap' },
       h('p', { class: 'taxi-inline-jp', lang: 'ja' }, tx.jp_dest),
       h('div', { class: 'taxi-alt-jp-actions' },
-        copyTextButton(tx.jp_dest, 'Copy Japanese', `Copy Japanese destination for ${tx.dropoff_label || 'taxi'}`),
-        dayIso ? link(withParam(curV, 'taxi', `trv:${dayIso}:${idx}`), { class: 'btn btn-gray btn-small', 'data-key': `trv-drv-${dayIso}-${idx}` },
-          icon('car'), h('span', null, 'Driver screen')) : null)) : null,
+        copyTextButton(tx.jp_dest, 'Copy Japanese', `Copy Japanese destination for ${tx.dropoff_label || 'taxi'}`))) : null,
     tx.fallback ? h('p', { class: 'taxi-alt-fallback' }, tx.fallback) : null);
 }
 
-function travelCard(c, dayIso = '', idx = 0) {
-  const curV = ctx.route.v || (dayIso ? `days/${dayIso}` : 'today');
-  const hasSteps = Array.isArray(c.steps) && c.steps.length > 0;
-  const legacyRows = !hasSteps ? [
-    kvStack('Station & entrance', c.station_entrance),
-    kvStack('Operator & line', c.operator_line),
-    kvStack('Destination & signage', c.signage),
-    kvStack('Transfers', c.transfers),
-    kvStack('Arrival exit & last mile', c.arrival_exit),
-  ].filter(Boolean) : [];
-  const moreRows = [
-    kvStack('Fare & IC / tickets', c.fare_booking),
-    !c.taxi_alt && c.taxi_tip ? kvStack('Taxi tip', c.taxi_tip) : null,
-    kvStack('Watch-out & exceptions', c.caveat),
-  ].filter(Boolean);
-  const extLinks = (c.links || [])
-    .filter((lk) => lk && lk.url && lk.label)
-    .map((lk) => ext(lk.url, [icon('link'), h('span', null, lk.label)], { class: 'text-btn small' }));
-  const timeLine = [
-    c.door_to_door ? `Door-to-door: ${c.door_to_door}` : '',
-    c.in_vehicle ? `In-vehicle: ${c.in_vehicle}` : '',
-  ].filter(Boolean).join(' \u00b7 ');
-  const isOpenDefault = c.open !== undefined ? Boolean(c.open) : c.recommended !== false;
-  const destTarget = c.from_here_dest || c.route_dest || '';
-  const destLabel = c.dest_label || c.route_dest || c.title;
-  return h('details', { class: `disclosure travel-card ${c.recommended ? 'is-recommended' : 'is-variant'}`, open: isOpenDefault },
-    h('summary', { class: 'travel-summary' },
-      h('span', { class: 'travel-summary-body' },
-        h('span', { class: 'travel-chips' },
-          c.stage ? chip(c.stage, 'plain', MODE_ICON[c.route_mode || 'transit'] || 'train') : null,
-          c.badge ? chip(c.badge, c.recommended ? 'ev ev-certified' : 'next') : null),
-        h('span', { class: 'travel-title' }, c.title),
-        timeLine ? h('span', { class: 'travel-times nums' }, timeLine) : null)),
-    h('div', { class: 'disclosure-pad travel-body' },
-      c.summary ? h('p', { class: 'body' }, c.summary) : null,
-      destTarget ? fromHereActionRow(destTarget, destLabel, c.route_mode || 'transit', {
-        primaryFilled: false,
-        pointOrigin: c.route_origin || '',
-        pointDest: c.route_dest || '',
-        pointLabel: c.p2p_label || c.route_label || destLabel,
-      }) : null,
-      hasSteps ? h('ol', { class: 'route-steps' }, c.steps.map((st, si) => travelStepRow(st, si))) : null,
-      legacyRows.length ? grouped(legacyRows, 'kv-list travel-kv') : null,
-      c.taxi_alt ? taxiAltBox(c.taxi_alt, dayIso, idx, curV) : null,
-      (moreRows.length || extLinks.length) ? h('details', { class: 'disclosure travel-more' },
-        h('summary', null, h('span', { class: 'summary-label' }, 'Fares, watch-outs & operator links')),
-        moreRows.length ? grouped(moreRows, 'kv-list travel-kv') : null,
-        extLinks.length ? h('div', { class: 'disclosure-pad travel-links' }, ...extLinks) : null) : null));
+function travelCard(c, dayIso, idx, isFirst) {
+  const v = route().path || `days/${dayIso}`;
+  const mode = c.route_mode || 'transit';
+  const primary = c.recommended !== false;
+  const dest = c.from_here_dest || c.route_dest;
+  const name = c.dest_label || dest || c.title;
+  const details = [
+    c.steps?.length ? h('ol', { class: 'route-steps' }, c.steps.map(travelStepRow)) : null,
+    ...(!c.steps?.length ? [c.station_entrance, c.operator_line, c.signage, c.transfers, c.arrival_exit] : []),
+    c.fare_booking, !c.taxi_alt && c.taxi_tip, c.caveat,
+  ].filter(Boolean).map((item) => typeof item === 'string' ? h('p', { class: 'body' }, item) : item);
+  if (c.taxi_alt) details.push(taxiAltBox(c.taxi_alt));
+  (c.links || []).filter((lk) => lk?.url && lk.label).forEach((lk) => {
+    details.push(ext(lk.url, [icon('link'), h('span', null, lk.label)], { class: 'text-btn small' }));
+  });
+  const point = c.route_origin && c.route_dest ? ext(routeDirUrl(c.route_origin, c.route_dest, mode),
+    [icon(MODE_ICON[mode] || 'train'), h('span', null, c.timeline_action || 'Point-to-point')],
+    { class: 'btn btn-tinted btn-small', 'aria-label': `Point-to-point route from ${c.route_origin} to ${c.route_dest}` }) : null;
+  const fromHere = dayMapAction(dest, name, mode, point ? 'From here' : (c.timeline_action || 'Open directions'));
+  const driver = c.taxi_alt?.jp_dest ? link(withParam(v, 'taxi', `trv:${dayIso}:${idx}`),
+    { class: 'btn btn-gray btn-small', 'aria-label': `Driver screen for ${c.taxi_alt.dropoff_label || name}`, 'data-key': `trv-drv-${dayIso}-${idx}` },
+    icon('car'), h('span', null, 'Driver screen')) : null;
+  const actions = h('div', { class: 'day-action-row' }, point, fromHere, driver,
+    dest && ctx.prefs.maps === 'apple' ? ext(googleFromHereUrl(dest, mode), [icon('map'), h('span', null, 'Google Maps')],
+      { class: 'btn btn-gray btn-small', 'aria-label': `Google Maps from here to ${name}` }) : null);
+  const title = c.title || name;
+  const body = [actions, c.summary ? h('p', { class: 'day-leg-summary' }, c.summary) : null];
+  if (!primary) return h('div', { class: 'travel-card is-variant day-leg', id: isFirst ? 'day-travel' : null },
+    dayDisclosure(title, [...body, ...details]));
+  return h('section', { class: 'travel-card is-recommended day-leg', id: isFirst ? 'day-travel' : null },
+    h('h3', { class: 'day-leg-title' }, icon(MODE_ICON[mode] || 'pin'), h('span', null, title)),
+    body,
+    dayDisclosure('Steps & travel details', details));
 }
 
-function travelCardsSection(d) {
-  const list = d.travel_cards || [];
-  if (!list.length) return null;
-  return h('section', { class: 'group', id: 'day-travel', 'aria-labelledby': 'day-travel-title' },
-    h('h2', { class: 'group-title', id: 'day-travel-title' }, 'Door-to-door travel'),
-    d.travel_intro ? h('p', { class: 'travel-intro' }, d.travel_intro) : null,
-    h('div', { class: 'travel-stack' }, list.map((c, idx) => travelCard(c, d.iso, idx))));
-}
-
-function dayDetail(d, i) {
+function dayDetail(d, i, v = `days/${d.iso}`) {
   const t = ctx.trip;
-  const v = `days/${d.iso}`;
-  const isToday = d.iso === now().iso;
-  const nn = isToday ? nowNext(d, now().minutes) : { now: null };
-  const watch = d.watch_outs || [];
-  const dayConfirmed = confirmedBookingsForDay(t, d.iso);
-  const transferConfirmed = dayConfirmed.filter((b) => b.kind === 'transfer');
-  const openText = activeDayOpen(t, d);
-  const decisions = activeDayDecisions(t, d);
-  const bookingsByZone = new Map();
-  dayConfirmed.forEach((b) => {
-    const zi = bookingZoneIndex(d, b);
-    if (zi >= 0) {
-      if (!bookingsByZone.has(zi)) bookingsByZone.set(zi, []);
-      bookingsByZone.get(zi).push(b);
-    }
+  const zones = d.zones || [];
+  const travel = Array.from({ length: zones.length + 1 }, () => []);
+  (d.travel_cards || []).forEach((card, index) => {
+    travel[dayTravelSlot(d, card)].push({ card, index });
   });
-  const bookingsByFlow = new Map();
-  dayConfirmed.forEach((b) => {
-    const fi = flowBookingIndex(d, b);
-    if (fi >= 0) {
-      if (!bookingsByFlow.has(fi)) bookingsByFlow.set(fi, []);
-      bookingsByFlow.get(fi).push(b);
-    }
+  const firstTravel = travel.flat()[0]?.index;
+  const bookings = Array.from({ length: zones.length + 1 }, () => []);
+  confirmedBookingsForDay(t, d.iso).forEach((booking) => {
+    const zone = bookingZoneIndex(d, booking);
+    const flow = d.flow?.[flowBookingIndex(d, booking)];
+    const inferred = flowZoneIndex(d, flow);
+    const slot = zone >= 0 ? zone : inferred >= 0 ? inferred : i === 0 ? 0 : zones.length;
+    bookings[slot].push(booking);
   });
-  const flowLabelsByZone = new Map();
-  (d.flow || []).forEach((f) => {
-    const zi = flowZoneIndex(d, f);
-    if (zi >= 0 && f.when) {
-      if (!flowLabelsByZone.has(zi)) flowLabelsByZone.set(zi, []);
-      flowLabelsByZone.get(zi).push(f.when);
-    }
+  const spaZone = zones.findIndex((z) => /spa|scalp|facial|fukushima|walk-in/i.test(`${z.name} ${z.purpose}`));
+  const spa = d.spa_options?.length ? dayDisclosure('Walk-in spa & facial options', [
+    d.spa_intro ? h('p', { class: 'body' }, d.spa_intro) : null,
+    spaOptionsContent(d),
+  ], 'day-spa') : null;
+  const looseFlow = (d.flow || []).filter((f) => flowZoneIndex(d, f) < 0 && f.text);
+  const dayFlowAt = (slot) => looseFlow.filter((f) => f.timeline_slot === slot).map((f) =>
+    h('section', { class: 'day-stop' },
+      h('p', { class: 'meta nums' }, f.when),
+      h('h3', { class: 'zone-title' }, f.timeline_title),
+      h('p', { class: 'day-stop-summary' }, f.text)));
+  const steps = zones.map((z, zi) => {
+    const inbound = travel[zi].map(({ card, index }) => travelCard(card, d.iso, index, index === firstTravel));
+    const confirmedTransfer = bookings[zi].some((b) => b.kind === 'transfer');
+    return h('li', { class: 'day-timeline-item' },
+      dayFlowAt(zi),
+      !confirmedTransfer ? inbound : null,
+      zoneCard(d, z, zi, v, bookings[zi],
+        zi === spaZone ? spa : null, travel[zi].some(({ card }) =>
+          card.recommended !== false && card.route_dest && normKey(card.route_dest) === normKey(z.getting_there?.maps_query)),
+        confirmedTransfer ? inbound : []));
   });
-  const fp = dayForwardSummary(t, d);
-  const header = h('header', { class: 'day-head', tabindex: '0', 'aria-label': `${d.date}, ${d.title}. Use left and right arrow keys for other days.`, onkeydown: (e) => {
-    const nd = e.key === 'ArrowLeft' ? t.days[i - 1] : e.key === 'ArrowRight' ? t.days[i + 1] : null;
-    if (nd) { e.preventDefault(); lastFocus = 'day-head'; go(`days/${nd.iso}`); }
-  }, 'data-key': 'day-head' },
-  h('p', { class: 'eyebrow' }, [`Day ${i + 1} of ${t.days.length}`, d.wkd ? 'Weekend' : '', fp.theme].filter(Boolean).join(' \u00b7 ')),
-  h('h1', { class: 'day-title', id: 'view-title', 'aria-live': 'polite' }, d.title),
-  h('p', { class: 'day-place' }, `${d.date} \u00b7 ${d.place}`),
-  h('div', { class: 'chips' },
-    isToday ? chip('Today', 'now') : null,
-    typeChip(d.type),
-    chip(LOAD[d.load], 'plain'),
-    d.walk ? chip(`Walking: ${d.walk}`, 'plain', 'figureWalk') : null));
-  const planBrief = (d.core_plan || fp.tentative.length) ? grouped([
-    d.core_plan ? kvStack('Core plan', fp.corePlan) : null,
-    fp.tentative.length ? kvStack('Tentative & optional (unbooked)', fp.tentative.join(' \u00b7 ')) : null,
-  ], 'kv-list day-plan-brief') : null;
-  const itineraryOverview = d.flow && d.flow.length ? h('ol', { class: 'flow itinerary-overview' }, d.flow.map((f, fi) => {
-    const zi = flowZoneIndex(d, f);
-    const z = zi >= 0 ? d.zones[zi] : null;
-    const fBookings = bookingsByFlow.get(fi) || [];
-    return h('li', { class: `flow-item lvl-${f.level}` },
-      h('div', { class: 'flow-when-col' },
-        h('span', { class: 'flow-when' }, f.when),
-        h('span', { class: `flow-pace lvl-${f.level}` }, FLOW_LEVEL[f.level])),
-      h('div', { class: 'flow-body' },
-        h('span', { class: 'flow-text' }, f.text),
-        fBookings.length ? h('div', { class: 'flow-bookings' }, fBookings.map((b) =>
-          chip(['Confirmed', b.time, b.venue].filter(Boolean).join(' \u00b7 '), 'ev ev-certified', 'checkCircle'))) : null,
-        z ? h('button', {
-          type: 'button',
-          class: 'flow-jump',
-          onclick: () => jumpToZone(zi),
-          'aria-label': `Jump to Zone ${zi + 1}, ${z.name}`,
-        }, h('span', { class: 'flow-jump-num nums', 'aria-hidden': 'true' }, String(zi + 1)), h('span', { class: 'flow-jump-name' }, z.name), icon('chevronRight', null, 'chevron')) : null));
-  })) : null;
-  const isAirportBoundary = i === 0 || i === t.days.length - 1;
-  const paramZ = route().params.has('z') ? Number(route().params.get('z')) : -1;
-  const hasExplicitZ = Number.isInteger(paramZ) && paramZ >= 0 && paramZ < (d.zones?.length || 0);
-  const activeZi = hasExplicitZ ? paramZ : (nn.now !== null && nn.now !== undefined ? nn.now : 0);
-  const activeZone = d.zones?.[activeZi] || null;
-  const startTarget = zonePrimaryDestination(t, d, activeZi, {
-    isToday: isToday && !hasExplicitZ && nn.now !== null && nn.now !== undefined,
-    minutes: isToday ? now().minutes : null,
-  });
-  const startDestQuery = startTarget?.query || t.hotel.maps_query;
-  const startDestName = startTarget?.name || activeZone?.name || d.title;
-  const startMode = startTarget?.mode || 'transit';
-  const stripEyebrow = hasExplicitZ
-    ? `Zone ${activeZi + 1} \u00b7 ${activeZone?.time || d.date}`
-    : (isToday && nn.now !== null ? `Active now \u00b7 Zone ${activeZi + 1}` : `First stop \u00b7 ${activeZone?.time || d.date}`);
-  const nextStepStrip = startDestQuery ? h('div', { class: 'card next-step-card' },
-    h('p', { class: 'eyebrow' }, stripEyebrow),
-    h('p', { class: 'next-step-title' }, startDestName),
-    activeZone?.short_route ? h('p', { class: 'meta' }, activeZone.short_route) : null,
-    fromHereActionRow(startDestQuery, startDestName, startMode, { primaryFilled: true }),
-    d.travel_cards?.length ? h('button', {
-      type: 'button',
-      class: 'flow-jump travel-top-jump',
-      onclick: () => jumpToTravel(),
-    }, icon('train'), h('span', null, `Step-by-step travel (${d.travel_cards.length})`), icon('chevronRight', null, 'chevron')) : null) : null;
-  return h('div', { class: 'day-detail' },
-    dayJumpStrip(i),
-    isAirportBoundary ? documentShortcut() : null,
-    header,
-    h('p', { class: 'body lead' }, d.short_summary || d.summary),
-    planBrief,
-    nextStepStrip,
+  const endTravel = travel[zones.length];
+  const hasReturn = endTravel.some(({ card }) => card.recommended !== false && /return/i.test(card.stage || ''));
+  const homeName = t.hotel.name || 'the hotel';
+  const endsAtAirport = d.travel_cards?.some((card) => /\bdeparture\b/i.test(card.stage || ''));
+  const showHotel = Boolean(d.home?.maps_query && !hasReturn && !endsAtAirport);
+  const endStops = dayFlowAt(zones.length);
+  if (endTravel.length || bookings[zones.length].length || showHotel || endStops.length) {
+    steps.push(h('li', { class: 'day-timeline-item' },
+      endStops,
+      bookings[zones.length].map((b) => confirmedBookingCard(b, { day: d, v, inTimeline: true })),
+      endTravel.map(({ card, index }) => travelCard(card, d.iso, index, index === firstTravel)),
+      showHotel ? h('section', { class: 'day-stop' },
+        h('h3', { class: 'zone-title' }, 'Back to the hotel'),
+        d.home.how ? h('p', { class: 'body' }, d.home.how) : null,
+        h('div', { class: 'day-action-row' },
+          dayMapAction(d.home.maps_query, homeName, d.home.mode || 'transit', 'Directions to hotel'),
+          link(withParam(v, 'taxi', 'hotel'), { class: 'btn btn-gray btn-small' }, icon('car'), h('span', null, 'Hotel driver screen')))) : null));
+  }
+  const notesList = [...looseFlow.filter((f) => f.timeline_slot == null).map((f) => f.text),
+    ...[d.rain_plan].flat().filter(Boolean), ...(d.watch_outs || []), ...activeDayDecisions(t, d)];
+  const notes = dayDisclosure('Day notes & sources', [
+    notesList.length ? h('ul', { class: 'bullets' }, notesList.map((text) => h('li', null, text))) : null,
+    d.route_strategy ? h('p', { class: 'body' }, d.route_strategy) : null,
+    d.pacing ? h('p', { class: 'body' }, d.pacing) : null,
+    activeDayOpen(t, d) ? h('p', { class: 'body' }, activeDayOpen(t, d)) : null,
+    d.logistics?.length ? grouped(d.logistics.map((x) => kvStack(x.label, x.value)), 'kv-list') : null,
+    d.tentative?.length ? h('ul', { class: 'bullets' }, d.tentative.map((s) => h('li', null, s))) : null,
     dayAreaBar(d),
-    dayConfirmed.length ? section('Confirmed', h('div', { class: 'bookings-stack' }, dayConfirmed.map((b) => confirmedBookingCard(b, { day: d, v })))) : null,
+    d.sources?.length ? h('ul', { class: 'sources' }, [...new Set(d.sources)].map((s) => h('li', null, ext(s, sourceLabel(s))))) : null,
+  ]);
+  return h('div', { class: 'day-detail day-timeline-view' },
+    h('header', { class: 'day-head', tabindex: '0', 'data-key': 'day-head', onkeydown: (e) => {
+      const nd = e.key === 'ArrowLeft' ? t.days[i - 1] : e.key === 'ArrowRight' ? t.days[i + 1] : null;
+      if (nd) { e.preventDefault(); lastFocus = 'day-head'; go(`days/${nd.iso}`); }
+    } },
+    h('p', { class: 'eyebrow' }, [d.date, d.place].filter(Boolean).join(' · ')),
+    h('h1', { class: 'day-title', id: 'view-title', 'aria-live': 'polite' }, d.title),
+    zones.length > 1 ? h('span', { class: 'day-stop-picker-wrap' },
+      h('select', { class: 'select day-stop-picker', 'aria-label': 'Jump to a stop', onchange: (e) => {
+        const select = e.currentTarget;
+        if (!select.value) return;
+        jumpToZone(Number(select.value));
+        select.selectedIndex = 0;
+      } }, h('option', { value: '' }, 'Jump to a stop'),
+      zones.map((zone, index) => h('option', { value: String(index) }, zone.name))),
+      icon('chevronDown')) : null,
+    i === 0 || i === t.days.length - 1 ? documentShortcut() : null),
     notBookedNote(d.iso),
-    openText ? h('p', { class: 'callout' }, icon('question'), h('span', null, h('strong', null, 'To decide: '), openText)) : null,
-    h('div', { class: 'day-layout' },
-      h('div', { class: 'day-primary' },
-        section('The day',
-          d.route_strategy ? h('details', { class: 'disclosure route-top-disc' },
-            h('summary', null, h('span', { class: 'summary-label' }, 'Route & pacing')),
-            h('div', { class: 'disclosure-pad strategy-card' }, h('p', { class: 'body' }, d.route_strategy))) : null,
-          itineraryOverview,
-          d.zones.length ? h('div', { class: 'itinerary-stages' }, d.zones.map((z, zi) => zoneCard(d, z, zi, v, flowLabelsByZone.get(zi) || [], bookingsByZone.get(zi) || [], nn.now === zi))) : null),
-        travelCardsSection(d),
-        section('End of the day', h('div', { class: 'card' },
-          transferConfirmed.length ? h('div', { class: 'chips' }, transferConfirmed.map((b) =>
-            chip(['Confirmed transfer', b.time, b.venue].filter(Boolean).join(' \u00b7 '), 'ev ev-certified', 'checkCircle'))) : null,
-          h('p', { class: 'body' }, d.home.how),
-          fromHereActionRow(d.home.maps_query || t.hotel.maps_query, t.hotel.name || 'the hotel', hotelReturnMode(d)),
-          h('div', { class: 'end-hotel-actions' },
-            copyTextButton([t.hotel.name_jp, t.hotel.address_jp].filter(Boolean).join(' '), 'Copy hotel Japanese', 'Copy hotel Japanese address'),
-            link(withParam(v, 'taxi', 'hotel'), { class: 'btn btn-gray btn-small', 'data-key': `end-taxi-${d.iso}` }, icon('car'), h('span', null, 'Hotel driver screen'))),
-          goButtons(d.home.maps_query || t.hotel.maps_query, 'the hotel', d.home.mode),
-          d.home.source ? ext(d.home.source, [icon('link'), h('span', null, 'Source')], { class: 'text-btn' }) : null))),
-      h('div', { class: 'day-secondary' },
-        section('Practical notes & options',
-          d.spa_options && d.spa_options.length ? h('details', { class: 'disclosure', id: 'day-spa' },
-            h('summary', null, h('span', { class: 'summary-label' }, `Optional massage, facial & spa (${d.spa_options.length})`)),
-            d.spa_intro ? h('div', { class: 'disclosure-pad' }, h('p', { class: 'body' }, d.spa_intro)) : null,
-            spaOptionsContent(d)) : null,
-          d.logistics && d.logistics.length ? h('details', { class: 'disclosure' },
-            h('summary', null, h('span', { class: 'summary-label' }, `Entrances, tickets & practical logistics (${d.logistics.length})`)),
-            grouped(d.logistics.map((x) => kvStack(x.label, x.value)), 'kv-list')) : null,
-          d.rain_plan && (Array.isArray(d.rain_plan) ? d.rain_plan.length : d.rain_plan) ? h('details', { class: 'disclosure' },
-            h('summary', null, h('span', { class: 'summary-label' }, 'Rain & low-energy alternatives')),
-            Array.isArray(d.rain_plan)
-              ? h('ul', { class: 'bullets' }, d.rain_plan.map((r) => h('li', null, r)))
-              : h('div', { class: 'disclosure-pad' }, h('p', { class: 'body' }, d.rain_plan))) : null),
-        section('Good to know', d.pacing ? h('p', { class: 'note' }, icon('figureWalk'), h('span', null, d.pacing)) : null,
-          watch.length ? h('ul', { class: 'bullets warn' }, watch.slice(0, 2).map((w) => h('li', null, w))) : null,
-          watch.length > 2 ? h('details', { class: 'disclosure' }, h('summary', null, `${watch.length - 2} more watch-outs`), h('ul', { class: 'bullets warn' }, watch.slice(2).map((w) => h('li', null, w)))) : null),
-        decisions.length ? section('Questions to settle', h('ul', { class: 'bullets' }, decisions.map((w) => h('li', null, w)))) : null,
-        (d.sources.length || d.checked_on) ? section('Sources',
-          d.checked_on ? h('p', { class: 'caption' }, `Checked ${d.checked_on}`) : null,
-          d.sources.length ? h('details', { class: 'disclosure' }, h('summary', null, `${d.sources.length} ${d.sources.length === 1 ? 'source' : 'sources'}`), h('ul', { class: 'sources' }, d.sources.map((s) => h('li', null, ext(s, sourceLabel(s)))))) : null) : null)),
-    h('nav', { class: 'day-pager', 'aria-label': 'Other days' },
-      i > 0 ? link(`days/${t.days[i - 1].iso}`, { class: 'btn btn-gray' }, icon('chevronLeft'), h('span', { class: 'pager-text' }, `${t.days[i - 1].date} \u00b7 ${t.days[i - 1].title}`)) : h('span'),
-      i < t.days.length - 1 ? link(`days/${t.days[i + 1].iso}`, { class: 'btn btn-gray' }, h('span', { class: 'pager-text' }, `${t.days[i + 1].date} \u00b7 ${t.days[i + 1].title}`), icon('chevronRight')) : h('span')));
+    h('ol', { class: 'day-timeline', 'aria-label': 'Day itinerary' }, steps),
+    spaZone < 0 ? spa : null,
+    notes);
+}
+
+function dayDisclosure(label, contents, id, open = false) {
+  const items = contents.filter(Boolean);
+  if (!items.length) return null;
+  return h('details', { class: 'disclosure day-disclosure', id, open },
+    h('summary', null, h('span', { class: 'summary-label' }, label)),
+    h('div', { class: 'day-disclosure-body' }, items));
+}
+
+function dayMapAction(query, name, mode, label = 'Directions') {
+  return query ? ext(dirUrl(query, mode),
+    [icon(MODE_ICON[mode] || 'pin'), h('span', null, label)],
+    { class: 'btn btn-tinted btn-small', 'aria-label': `Directions from here to ${name}` }) : null;
 }
 
 function sourceLabel(url) {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; }
 }
 
-function zoneCard(d, z, zi, v, phaseLabels = [], zBookings = [], isNow = false) {
+function zoneCard(d, z, zi, v, bookings, spa, hasInbound, transfers) {
   const gt = z.getting_there || {};
-  const items = cache.places.filter((p) => p.dayISO === d.iso && p.zone === z.name);
-  const diningBookings = zBookings.filter((b) => !b.kind || b.kind === 'dining' || b.kind === 'restaurant' || Boolean(b.meal));
-  const confirmedNames = new Set(diningBookings.flatMap((b) => [normKey(b.venue), b.place_match ? normKey(b.place_match) : ''].filter(Boolean)));
-  const by = (k) => items.filter((p) => p.kind === k && !(k === 'eat' && confirmedNames.has(normKey(p.name))));
-  const eatMeal = diningBookings.length === 1 && diningBookings[0].meal ? diningBookings[0].meal : '';
-  const eatLabel = diningBookings.length
-    ? (eatMeal === 'dinner' ? 'Optional dinner alternatives'
-      : eatMeal === 'lunch' ? 'Optional lunch alternatives'
-        : eatMeal === 'breakfast' ? 'Optional breakfast alternatives'
-          : 'Optional dining alternatives')
-    : 'Eat';
-  const zeroSightsUnbooked = by('stops').length === 0 && zBookings.length === 0;
-  const autoOpenKind = zeroSightsUnbooked
-    ? ((d.type === 'shop' && by('shop').length) ? 'shop' : (by('shop').length && !by('eat').length ? 'shop' : (by('eat').length ? 'eat' : '')))
-    : '';
-  const disclose = (k, label) => {
-    const list = by(k);
-    if (!list.length) return null;
-    const preview = list.slice(0, 2).map((x) => x.name).join(', ') + (list.length > 2 ? '\u2026' : '');
-    return h('details', { class: 'disclosure', open: k === autoOpenKind },
-      h('summary', null,
-        h('span', { class: 'summary-label' }, `${label} (${list.length})`, h('span', { class: 'summary-preview' }, ` \u00b7 ${preview}`))),
-      grouped(list.map((p) => placeRow(p, v))));
-  };
-  const gtPreview = [gt.minutes ? `~${gt.minutes} min` : '', gt.fare, gt.arrive_at].filter(Boolean).join(' \u00b7 ');
-  const confirmedRows = zBookings.map((b) => {
-    const target = normKey(b.place_match || b.venue);
-    const matched = items.find((p) => normKey(p.name) === target);
-    const selected = matched && route().params.get('p') === matched.id;
-    const slotMeta = [formatGuests(b.guests), b.area, b.notes].filter(Boolean).join(' \u00b7 ');
-    const inner = h('span', { class: 'row-text' },
-      h('span', { class: 'confirmed-slot-chips' },
-        chip('Confirmed', 'ev ev-certified', 'checkCircle'),
-        b.time ? h('span', { class: 'slot-time nums' }, b.time) : null,
-        b.meal && MEAL_LABEL[b.meal] ? h('span', { class: 'slot-meal' }, MEAL_LABEL[b.meal]) : (b.kind === 'transfer' ? h('span', { class: 'slot-meal' }, 'Transfer') : null)),
-      h('span', { class: 'row-title' }, b.venue, b.venue_jp ? h('span', { class: 'row-jp', lang: 'ja' }, ` ${b.venue_jp}`) : null),
-      slotMeta ? h('span', { class: 'row-sub' }, slotMeta) : null);
-    const primaryMode = b.mode || (b.kind === 'transfer' ? 'driving' : 'walking');
-    return h('li', { class: 'row confirmed-slot-row' },
-      matched
-        ? link(withParam(v, 'p', matched.id), { class: 'row-link', 'aria-current': selected ? 'true' : null, 'data-key': `row-${matched.id}` }, inner)
-        : h('div', { class: 'row-static' }, inner),
-      ext(dirUrl(b.maps_query || b.venue, primaryMode), icon('arrowOut'), { class: 'row-go', 'aria-label': `Directions to ${b.venue}` }));
-  });
-  const phaseText = phaseLabels.length ? phaseLabels.join(', ') : '';
-  const routeRows = [
-    z.short_route ? kvStack('Shorter walk', z.short_route) : null,
-    z.seating ? kvStack('Seating & rest', z.seating) : null,
-  ].filter(Boolean);
-  const showSpaJump = d.spa_options && d.spa_options.length > 0 && /spa|scalp|facial|fukushima|walk-in/i.test(`${z.name} ${z.purpose}`);
-  return h('section', { class: 'zone card', 'aria-labelledby': `zone-${zi}` },
-    h('h3', { class: 'zone-title', id: `zone-${zi}` },
-      h('span', { class: 'zone-num', 'aria-hidden': 'true' }, String(zi + 1)),
-      h('span', { class: 'zone-name' }, z.name),
-      isNow ? chip('Now', 'now') : null,
-      z.badge ? chip(z.badge, 'next') : null),
-    h('p', { class: 'meta nums' }, [phaseText, z.time].filter(Boolean).join(' \u00b7 ')),
-    h('p', { class: 'body' }, z.purpose),
-    confirmedRows.length ? grouped(confirmedRows, 'zone-confirmed') : null,
-    routeRows.length ? grouped(routeRows, 'kv-list zone-routes') : null,
-    z.optional_extension ? h('details', { class: 'disclosure zone-ext-disc' },
-      h('summary', null, h('span', { class: 'summary-label' }, 'Optional loop if energy permits')),
-      h('div', { class: 'disclosure-pad' }, h('p', { class: 'body' }, z.optional_extension))) : null,
-    showSpaJump ? h('button', {
-      type: 'button',
-      class: 'flow-jump zone-spa-jump',
-      onclick: () => jumpToSpa(),
-    }, icon('leaf'), h('span', null, `Walk-in spa & facial inquiries (${d.spa_options.length})`), icon('chevronRight', null, 'chevron')) : null,
-    gt.how ? h('details', { class: 'disclosure getting-disc' },
-      h('summary', null,
-        icon(MODE_ICON[gt.mode] || 'train'),
-        h('span', { class: 'summary-label' }, 'Getting there', gtPreview ? h('span', { class: 'summary-preview' }, ` \u00b7 ${gtPreview}`) : null)),
-      h('div', { class: 'disclosure-pad getting-body' },
-        h('p', { class: 'body' }, gt.how),
-        metaLine([gt.minutes ? `About ${gt.minutes} min` : '', gt.fare, gt.arrive_at]),
-        gt.maps_query ? fromHereActionRow(gt.maps_query, gt.arrive_at || z.name, gt.mode || 'transit', {
-          primaryFilled: false,
-          pointOrigin: gt.origin_query || (zi === 0 ? ctx.trip.hotel.maps_query : ''),
-          pointDest: gt.maps_query,
-          pointLabel: gt.origin_label || (zi === 0 ? `Hotel -> ${gt.arrive_at || z.name}` : ''),
-        }) : null,
-        gt.maps_query ? goButtons(gt.maps_query, gt.arrive_at || z.name, gt.mode) : null)) : null,
-    by('stops').length ? h('div', { class: 'zone-kind' }, h('h4', { class: 'kind-title' }, 'See'), grouped(by('stops').map((p) => placeRow(p, v)))) : null,
-    z.what_to_look_for ? h('p', { class: 'zone-highlight' }, z.what_to_look_for) : null,
-    z.tips && z.tips.length ? h('details', { class: 'disclosure zone-tips' },
-      h('summary', null, h('span', { class: 'summary-label' }, `Zone tips & entry details (${z.tips.length})`)),
-      h('ul', { class: 'bullets' }, z.tips.map((tip) => h('li', null, tip)))) : null,
-    disclose('eat', eatLabel), disclose('sweet', 'Coffee, sweets & rest'), disclose('shop', 'Shop'));
+  const places = cache.places.filter((p) => p.dayISO === d.iso && p.zone === z.name);
+  const reserved = new Set(bookings.flatMap((b) => [b.venue, b.place_match].filter(Boolean).map(normKey)));
+  const items = places.filter((p) => !reserved.has(normKey(p.name)));
+  const sights = items.filter((p) => p.kind === 'stops' || p.kind === 'shop');
+  const food = items.filter((p) => p.kind === 'eat' || p.kind === 'sweet');
+  const dining = bookings.some((b) => b.meal || ['dining', 'restaurant'].includes(b.kind));
+  const dayLines = (d.flow || []).filter((f) => flowZoneIndex(d, f) === zi).map((f) => f.text).filter(Boolean);
+  const summary = z.timeline_hint || (dayLines.length === 1 ? dayLines[0] : z.purpose);
+  const detailNotes = [...new Set([z.purpose, z.short_route, z.seating, z.what_to_look_for,
+    z.optional_extension, ...dayLines, ...(z.tips || []), !hasInbound ? gt.how : ''].filter((s) => s && s !== summary))];
+  const routeFallback = zonePrimaryDestination(ctx.trip, d, zi);
+  const dest = gt.maps_query || (!routeFallback?.fromBooking ? routeFallback?.query : '');
+  const destName = gt.arrive_at || routeFallback?.name || z.name;
+  const showingFood = food.some((p) => route().params.get('p') === p.id || lastFocus === `row-${p.id}`);
+  return h('section', { class: 'zone day-stop', 'aria-labelledby': `zone-${zi}` },
+    h('div', { class: 'day-stop-meta' },
+      z.timeline_when || z.time ? h('span', { class: 'meta nums' }, z.timeline_when || z.time) : null,
+      /optional/i.test(z.badge || '') && !/optional/i.test(z.name) ? chip('Optional', 'plain') : null),
+    h('h3', { class: 'zone-title', id: `zone-${zi}` }, z.name),
+    summary ? h('p', { class: 'day-stop-summary' }, summary) : null,
+    !hasInbound && dest ? h('div', { class: 'day-action-row' },
+      dayMapAction(dest, destName, gt.mode || routeFallback?.mode || 'walking', 'Open arrival pin')) : null,
+    bookings.length ? h('div', { class: 'zone-confirmed' }, bookings.map((b) =>
+      confirmedBookingCard(b, { day: d, v, inTimeline: true }))) : null,
+    transfers,
+    sights.length ? grouped(sights.map((p) => dayPlaceRow(p, v)), 'day-place-list') : null,
+    food.length ? dayDisclosure(dining ? 'Other food & coffee options' : 'Food & coffee options',
+      [grouped(food.map((p) => dayPlaceRow(p, v)), 'day-place-list')], undefined, showingFood) : null,
+    spa,
+    dayDisclosure('Local tips', [
+      detailNotes.length ? h('ul', { class: 'bullets' }, detailNotes.map((s) => h('li', null, s))) : null,
+      gt.source ? ext(gt.source, [icon('link'), h('span', null, 'Directions source')], { class: 'text-btn small' }) : null,
+    ]));
+}
+
+function dayPlaceRow(it, v) {
+  return h('li', { class: 'row day-place-row' },
+    link(withParam(v, 'p', it.id), { class: 'row-link', 'data-key': `row-${it.id}`, 'aria-current': route().params.get('p') === it.id ? 'true' : null },
+      h('span', { class: 'row-text' }, h('span', { class: 'row-title' }, it.name),
+        /\boptional\b/i.test(it.badge || '') || /^optional\b/i.test(it.what || '') ? h('span', { class: 'row-sub' }, 'Optional') : null),
+      icon('chevronRight', null, 'chevron')),
+    ext(dirUrl(it.maps_query || it.name, defaultPlaceMode(it)), icon('pin'), { class: 'row-go', 'aria-label': `Directions to ${it.name}` }));
 }
 
 // ---------------------------------------------------------------- Food (S8, S9)

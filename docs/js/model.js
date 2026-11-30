@@ -417,6 +417,24 @@ export function flowZoneIndex(day, flowItem) {
   return best;
 }
 
+// A travel slot precedes its destination stop. The final slot comes after all stops.
+export function dayTravelSlot(day, card) {
+  const zones = day.zones || [];
+  if (Number.isInteger(card.timeline_slot) && card.timeline_slot >= 0 && card.timeline_slot <= zones.length) {
+    return card.timeline_slot;
+  }
+  const stage = card.stage || '';
+  if (/\b(?:return|departure)\b/i.test(stage)) return zones.length;
+  if (/\b(?:outbound|arrival)\b/i.test(stage)) return 0;
+  const destination = normKey(card.route_dest || card.from_here_dest);
+  const matchingZone = destination ? zones.findIndex((z) =>
+    normKey(z.getting_there?.maps_query) === destination ||
+    KINDS.some(([kind]) => (z[kind] || []).some((place) => normKey(place.maps_query) === destination))) : -1;
+  if (matchingZone >= 0) return matchingZone;
+  if (/between/i.test(stage)) return Math.min(1, zones.length);
+  return zones.length;
+}
+
 export function flowBookingIndex(day, booking) {
   if (!day || !Array.isArray(day.flow) || !day.flow.length || !booking) return -1;
   if (Number.isInteger(booking.flow) && booking.flow >= 0 && booking.flow < day.flow.length) return booking.flow;

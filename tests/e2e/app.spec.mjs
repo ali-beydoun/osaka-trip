@@ -13,7 +13,7 @@ async function unlock(page, { remember = true } = {}) {
   await page.getByLabel('Password', { exact: true }).fill(TEST_PASSWORD);
   if (!remember) await page.getByRole('switch', { name: 'Keep unlocked on this device' }).uncheck();
   await page.getByRole('button', { name: 'Unlock' }).click();
-  await expect(page.locator('#view-title')).toHaveText('Today');
+  await expect(page.locator('#view-title')).toHaveText('Sample day 2');
   // Dismiss the one-time Add to Home Screen hint if present.
   const hint = page.getByRole('dialog', { name: 'Add to Home Screen' });
   if (await hint.isVisible().catch(() => false)) await hint.getByRole('button', { name: 'Got It' }).click();
@@ -61,7 +61,7 @@ test.describe('lock screen', () => {
   test('keep unlocked survives reload; Lock now forgets it', async ({ page }) => {
     await unlock(page);
     await page.reload();
-    await expect(page.locator('#view-title')).toHaveText('Today');
+    await expect(page.locator('#view-title')).toHaveText('Sample day 2');
     await page.goto(url('info/app'));
     await page.getByRole('button', { name: 'Lock now' }).click();
     await expect(page.getByLabel('Password', { exact: true })).toBeVisible();
@@ -132,41 +132,26 @@ test.describe('lock screen', () => {
 test.describe('unlocked app', () => {
   test.beforeEach(async ({ page }) => { await unlock(page); });
 
-  test('today during the trip shows now, confirmed reservation, quick actions and the rest of today', async ({ page }, testInfo) => {
-    await expect(page.getByText('Viewing as 2030-05-08 10:30 Tokyo time')).toBeVisible();
-    await expect(page.locator('.now-card')).toContainText('Sample Zone A1');
-    await expect(page.locator('.now-card .chip.now')).toHaveText('Now');
-    await expect(page.locator('.now-card')).toContainText('Shorter walk: Sample flat lift-connected route ba.');
-    const todayFromHere = page.locator('.now-card').getByRole('link', { name: /Directions from here/ });
-    await expect(todayFromHere).toHaveAttribute('href', /google\.com\/maps\/dir\/\?api=1&destination=Sample%20Station%20Osaka/);
-    expect(await todayFromHere.getAttribute('href')).not.toContain('origin=');
-    await expect(page.locator('.now-next-box')).toContainText('Sample Zone B1');
-    const confirmedCard = page.locator('.booking-card').first();
-    await expect(confirmedCard.locator('.chip.ev-certified')).toHaveText('Confirmed');
-    await expect(confirmedCard).toContainText('18:00');
-    await expect(confirmedCard).toContainText('Sample Tempura Counter');
-    await expect(confirmedCard).toContainText('2 guests');
-    for (const name of ['Back to the hotel', 'Food nearby', 'Prayer rooms', 'Taxi card']) await expect(page.locator('.quick')).toContainText(name);
+  test('today and the dated day share the same fixed itinerary', async ({ page }, testInfo) => {
+    const timeline = page.getByRole('list', { name: 'Day itinerary' });
+    const order = await timeline.locator('.zone-title').allTextContents();
+    expect(order).toContain('Sample Zone A1');
+    const map = timeline.getByRole('region', { name: 'Sample Zone A1' }).getByRole('link', { name: 'Directions from here to Sample Station' });
+    const originalPin = await map.getAttribute('href');
+    expect(originalPin).toMatch(/destination=Sample%20Station%20Osaka/);
+    for (const [view, time] of [['today', '20:30'], ['today', '14:30'], ['days/2030-05-08', '10:30']]) {
+      await page.goto(url(view, `asof=2030-05-08T${time}`));
+      await expect(timeline.locator('.zone-title')).toHaveText(order);
+      await expect(map).toHaveAttribute('href', originalPin);
+      await expect(timeline.locator('.booking-card')).toHaveCount(1);
+      await expect(timeline.locator('.booking-card')).toContainText('18:00');
+    }
+    await page.getByLabel('Jump to a stop').selectOption('2');
+    await expect(page.locator('#zone-2')).toBeFocused();
+    await expect(timeline.locator('.zone-title')).toHaveText(order);
+    await page.goto(url('today'));
     await expect(page.locator('.tomorrow-card')).toContainText('Sample Kaiseki Pavilion');
     await shot(page, testInfo, 'today');
-
-    // Taxi card opened from Today closes right back to Today without jumping to Info
-    await page.locator('.quick').getByRole('link', { name: 'Taxi card' }).click();
-    const taxi = page.getByRole('dialog', { name: 'Taxi card' });
-    await expect(taxi).toBeVisible();
-    await taxi.getByRole('button', { name: 'Close' }).click();
-    await expect(taxi).toHaveCount(0);
-    await expect(page.locator('#view-title')).toHaveText('Today');
-
-    // Zone-aware Food nearby at 14:30 resolves to Zone B1's area (nara) and after 20:00 Back to hotel uses taxi mode
-    await page.goto(url('today', 'asof=2030-05-08T14:30'));
-    await expect(page.locator('.quick').getByRole('link', { name: 'Food nearby' })).toHaveAttribute('href', /g(?:=|%3D)nara/);
-    await page.goto(url('today', 'asof=2030-05-08T20:30'));
-    await expect(page.locator('.quick').getByRole('link', { name: 'Back to the hotel' })).toHaveAttribute('href', /travelmode=driving/);
-
-    // Tapping Zone 3 from Rest of today deep-links and focuses #zone-2
-    await page.locator('.row-link', { hasText: 'Sample Zone C1' }).click();
-    await expect(page.locator('#zone-2')).toBeFocused();
   });
 
   test('today before the trip shows the countdown and future confirmed bookings', async ({ page }) => {
@@ -184,20 +169,18 @@ test.describe('unlocked app', () => {
     if (page.viewportSize().width >= 600) await expect(page.locator('.day-title')).toHaveText('Sample day 2'); // L4 split shows today
     await page.goto(url('days/2030-05-08'));
     await expect(page.locator('.day-title')).toHaveText('Sample day 2');
-    if (page.viewportSize().width < 600) await expect(page.locator('.day-strip .day-pill')).toHaveCount(3);
-    else await expect(page.locator('.day-strip')).toBeHidden();
+    const timeline = page.getByRole('list', { name: 'Day itinerary' });
+    await expect(timeline.locator('.zone-title').first()).toHaveText('Sample Zone A1');
+    await expect(timeline.locator('.zone-title').nth(2)).toHaveText('Sample Zone C1');
+    await expect(page.locator('.itinerary-overview, .day-secondary')).toHaveCount(0);
+    const dayNotes = page.locator('summary', { hasText: 'Day notes & sources' });
+    await dayNotes.click();
     await expect(page.locator('.day-area-bar')).toContainText('Halal: Umeda');
     await expect(page.locator('.day-area-bar')).toContainText('Halal: Nara');
     await expect(page.locator('.day-area-bar a', { hasText: 'Prayer: Umeda' })).toContainText('1');
     await expect(page.locator('.day-area-bar a', { hasText: 'Prayer: Nara' })).toContainText('1');
-    const routeSummary = page.locator('summary', { hasText: 'Route & pacing' });
-    await expect(routeSummary).toBeVisible();
-    await routeSummary.click();
-    await expect(page.locator('.strategy-card')).toBeVisible();
-    await expect(page.locator('.strategy-card')).toContainText('Sample route strategy for day 2.');
-    await expect(page.locator('summary', { hasText: 'Entrances, tickets & practical logistics (1)' })).toBeVisible();
-    await expect(page.locator('summary', { hasText: 'Rain & low-energy alternatives' })).toBeVisible();
-    const spaSummary = page.locator('summary', { hasText: 'Optional massage, facial & spa (1)' });
+    await expect(page.getByText('Sample route strategy for day 2.')).toBeVisible();
+    const spaSummary = page.locator('#day-spa > summary');
     await expect(spaSummary).toBeVisible();
     await spaSummary.click();
     await expect(page.getByText('Sample spa intro for day 2.')).toBeVisible();
@@ -213,14 +196,11 @@ test.describe('unlocked app', () => {
     await expect(spaDriver).toContainText('本日空きはありますか？');
     await spaDriver.getByRole('button', { name: 'Close' }).click();
     await expect(spaDriver).toHaveCount(0);
-    await expect(page.locator('.zone-routes').first()).toContainText('Sample flat lift-connected route ba.');
-    await expect(page.locator('.zone-routes').first()).toContainText('Sample 9F book cafe seating ba.');
-    await expect(page.locator('summary', { hasText: 'Coffee, sweets & rest (1)' }).first()).toBeVisible();
-    await expect(page.locator('.zone-highlight').first()).toContainText('Sample zone highlight ba.');
-    await expect(page.getByRole('heading', { name: 'Zones', exact: true })).toHaveCount(0);
-    for (const t of ['Confirmed', 'The day', 'End of the day', 'Practical notes & options', 'Good to know', 'Questions to settle', 'Sources']) {
-      await expect(page.getByRole('heading', { name: t, exact: true })).toBeVisible();
-    }
+    const localTips = timeline.locator('summary', { hasText: 'Local tips' }).first();
+    await localTips.click();
+    await expect(page.getByText('Sample flat lift-connected route ba.')).toBeVisible();
+    await expect(page.getByText('Sample 9F book cafe seating ba.')).toBeVisible();
+    await expect(page.getByText('Sample zone highlight ba.')).toBeVisible();
     await shot(page, testInfo, 'day');
     await page.getByRole('button', { name: /^Next day/ }).click();
     await expect(page.locator('.day-title')).toHaveText('Sample day 3');
@@ -228,7 +208,7 @@ test.describe('unlocked app', () => {
     await expect(page.locator('.day-title')).toHaveText('Sample day 2');
   });
 
-  test('confirmed bookings, collapsed alternatives, accessible backup, no-booking day and keyboard zone jump', async ({ page }, testInfo) => {
+  test('confirmed bookings, collapsed alternatives, accessible backup, no-booking day and direct stop link', async ({ page }, testInfo) => {
     await page.goto(url('days/2030-05-08'));
     const card = page.locator('.booking-card').first();
     await expect(card).toBeVisible();
@@ -236,7 +216,7 @@ test.describe('unlocked app', () => {
     await expect(card.locator('.booking-when')).toHaveText('18:00 \u00b7 Dinner');
     await expect(card.locator('.booking-venue')).toContainText('Sample Tempura Counter');
     await expect(card.locator('.booking-meta')).toHaveText('2 guests \u00b7 Sample District');
-    await expect(card.getByRole('link', { name: 'Walk to Sample Tempura Counter' }))
+    await expect(card.getByRole('link', { name: 'Directions from here to Sample Tempura Counter' }))
       .toHaveAttribute('href', /google\.com\/maps\/dir\/.*destination=Sample%20Tempura%20Counter%20Osaka.*travelmode=walking/);
 
     // Reference and policy are collapsed until expanded
@@ -251,20 +231,17 @@ test.describe('unlocked app', () => {
     await expect(card.getByText('Traveller A')).toBeVisible();
     await expect(card.getByText('Cancel at least 24 hours ahead. Counter seating starts on time.')).toBeVisible();
 
-    // Unified 5-row flow links via keyboard to Zone 3 without clobbering the private hash secret
-    await expect(page.locator('.itinerary-overview .flow-item')).toHaveCount(5);
-    const jumpBtn = page.locator('.itinerary-overview').getByRole('button', { name: 'Jump to Zone 3, Sample Zone C1' });
-    await jumpBtn.focus();
-    await page.keyboard.press('Enter');
+    await page.goto(url('days/2030-05-08?z=2'));
     await expect(page.locator('#zone-2')).toBeFocused();
     expect(page.url()).toContain('k=');
+    await expect(page.locator('.booking-card')).toHaveCount(1);
 
     // Dinner zone pins confirmed booking visibly while keeping optional dinner alternatives collapsed
     const zone3 = page.locator('section.zone').nth(2);
     await expect(zone3.locator('.zone-confirmed')).toContainText('Sample Tempura Counter');
-    await expect(zone3.getByRole('link', { name: 'Directions to Sample Tempura Counter' }))
+    await expect(zone3.getByRole('link', { name: 'Directions from here to Sample Tempura Counter' }))
       .toHaveAttribute('href', /destination=Sample%20Tempura%20Counter%20Osaka/);
-    const altDisc = zone3.locator('details.disclosure').filter({ hasText: 'Optional dinner alternatives (3)' });
+    const altDisc = zone3.locator('details.disclosure').filter({ hasText: 'Other food & coffee options' });
     await expect(altDisc).not.toHaveAttribute('open', '');
     await altDisc.locator('summary').click();
     await expect(altDisc).toHaveAttribute('open', '');
@@ -404,7 +381,7 @@ test.describe('unlocked app', () => {
 
   test('every interactive target is at least 44px (sampled)', async ({ page }) => {
     for (const [v, title] of [
-      ['today', 'Today'],
+      ['today', 'Sample day 2'],
       ['days/2030-05-08', 'Sample day 2'],
       ['food/halal', 'Food'],
       ['places', 'Places'],
@@ -413,14 +390,14 @@ test.describe('unlocked app', () => {
     ]) {
       await page.goto(url(v));
       await expect(page.locator('#view-title')).toHaveText(title);
-      const spaDisclosure = page.locator('summary', { hasText: 'Optional massage, facial & spa' });
+      const spaDisclosure = page.locator('summary', { hasText: 'Walk-in spa & facial options' });
       if (await spaDisclosure.count()) await spaDisclosure.click();
       const refDisclosure = page.locator('summary', { hasText: 'Reference & policy' }).first();
       if (await refDisclosure.count()) await refDisclosure.click();
-      const altDisclosure = page.locator('summary', { hasText: 'Optional dinner alternatives' }).first();
+      const altDisclosure = page.locator('summary', { hasText: 'Other food & coffee options' }).first();
       if (await altDisclosure.count()) await altDisclosure.click();
-      await page.evaluate(() => { for (const d of document.querySelectorAll('#day-travel details')) d.open = true; });
-      const small = await page.evaluate(() => [...document.querySelectorAll('.tab, .top-tab, .icon-btn, .btn, .row-link, .row-go, .filter-chip, .segmented button, .quick-btn, .rhythm-day a, .day-pill, .area-link, .disclosure > summary, .spa-item .text-btn, .flow-jump, .booking-links .text-btn, .booking-ext .text-btn, .travel-links .text-btn')]
+      await page.evaluate(() => { for (const d of document.querySelectorAll('.day-timeline .travel-card details')) d.open = true; });
+      const small = await page.evaluate(() => [...document.querySelectorAll('.tab, .top-tab, .icon-btn, .btn, .row-link, .row-go, .filter-chip, .segmented button, .day-stop-picker, .rhythm-day a, .area-link, .disclosure > summary, .spa-item .text-btn, .flow-jump, .booking-links .text-btn, .booking-ext .text-btn, .day-disclosure-body > .text-btn')]
         .filter((el) => el.offsetParent !== null)
         .map((el) => { const r = el.getBoundingClientRect(); return { c: el.className, w: Math.round(r.width), h: Math.round(r.height) }; })
         .filter((r) => r.w < 44 || r.h < 44));
@@ -454,9 +431,9 @@ test.describe('Home Screen install (emulated; real iOS stays on the owner checkl
       }
       await page.getByLabel('Password', { exact: true }).fill(TEST_PASSWORD);
       await page.getByRole('button', { name: 'Unlock' }).click();
-      await expect(page.locator('#view-title')).toHaveText('Today');
+      await expect(page.locator('#view-title')).toHaveText(dropped ? 'Today' : 'Sample day 2');
       await page.reload();
-      await expect(page.locator('#view-title')).toHaveText('Today');
+      await expect(page.locator('#view-title')).toHaveText(dropped ? 'Today' : 'Sample day 2');
       await ctx.close();
     }
   });
@@ -572,10 +549,10 @@ test.describe('offline', () => {
     await unlock(page);
     await page.evaluate(async () => { await navigator.serviceWorker.ready; });
     await page.reload(); // now controlled by the worker
-    await expect(page.locator('#view-title')).toHaveText('Today');
+    await expect(page.locator('#view-title')).toHaveText('Sample day 2');
     await context.setOffline(true);
     await page.reload();
-    await expect(page.locator('#view-title')).toHaveText('Today');
+    await expect(page.locator('#view-title')).toHaveText('Sample day 2');
     await expect(page.locator('.offline-pill').first()).toBeVisible();
     await page.goto(url('days/2030-05-08'));
     await expect(page.locator('.day-title')).toHaveText('Sample day 2');
@@ -583,7 +560,7 @@ test.describe('offline', () => {
     await page.getByRole('button', { name: 'Lock now' }).click();
     await page.getByLabel('Password', { exact: true }).fill(TEST_PASSWORD);
     await page.getByRole('button', { name: 'Unlock' }).click();
-    await expect(page.locator('#view-title')).toHaveText('Today');
+    await expect(page.locator('#view-title')).toHaveText('Sample day 2');
     await context.setOffline(false);
   });
 });
@@ -645,21 +622,13 @@ test('door-to-door travel cards separate Directions from here vs Point-to-point,
   await unlock(page);
   await page.goto(url('days/2030-05-08'));
 
-  // Day detail surfaces one primary next-step card with Directions from here (no origin) and at most one .btn-filled
-  const nextStep = page.locator('.next-step-card');
-  await expect(nextStep).toBeVisible();
-  const topFromHere = nextStep.getByRole('link', { name: /Directions from here/ });
-  await expect(topFromHere).toHaveAttribute('href', /google\.com\/maps\/dir\/\?api=1&destination=/);
-  expect(await topFromHere.getAttribute('href')).not.toContain('origin=');
-  expect(await page.locator('.btn-filled:visible').count()).toBeLessThanOrEqual(1);
-
-  const sec = page.locator('#day-travel');
-  await expect(sec).toContainText('Door-to-door travel');
+  const sec = page.locator('.day-timeline');
   const primaryCard = sec.locator('.travel-card.is-recommended').first();
   const variantCard = sec.locator('.travel-card.is-variant').first();
-  await expect(primaryCard).toHaveAttribute('open', '');
-  await expect(variantCard).not.toHaveAttribute('open', '');
-  await expect(primaryCard).toContainText('Door-to-door: ~60 to 70 min · In-vehicle: ~38 min combined');
+  await expect(primaryCard).toBeVisible();
+  await expect(variantCard.locator('details')).not.toHaveAttribute('open', '');
+  await expect(primaryCard.locator('details')).not.toHaveAttribute('open', '');
+  await expect(primaryCard.locator('.route-step').first()).toBeHidden();
 
   // Separate random-street Directions from here vs exact named Point-to-point
   const cardFromHere = primaryCard.getByRole('link', { name: 'Directions from here to Sample Park Station' });
@@ -670,6 +639,7 @@ test('door-to-door travel cards separate Directions from here vs Point-to-point,
   await expect(p2pBtn).toHaveAttribute('href', /google\.com\/maps\/dir\/\?api=1&origin=Sample%20Hotel%20Osaka&destination=Sample%20Park%20Station&travelmode=transit/);
 
   // Ordered steps + inline Japanese lang="ja" + inline bookable train link with reserved-vs-IC note
+  await primaryCard.getByText('Steps & travel details', { exact: true }).click();
   await expect(primaryCard.locator('.route-step')).toHaveCount(4);
   await expect(primaryCard.locator('.route-step [lang="ja"]')).toContainText('サンプル特急');
   const bookBtn = primaryCard.getByRole('link', { name: 'Sample reserve seat (+520 JPY)' });
@@ -685,19 +655,15 @@ test('door-to-door travel cards separate Directions from here vs Point-to-point,
   await expect(taxiBox.locator('.taxi-inline-jp[lang="ja"]')).toHaveText('サンプル神社本殿');
   await expect(taxiBox.getByRole('button', { name: /Copy Japanese destination/ })).toBeVisible();
   await expect(taxiBox).toContainText('Sample fallback: copy Japanese text or show Driver screen at the stand.');
-  await taxiBox.getByRole('link', { name: 'Driver screen' }).click();
+  await primaryCard.getByRole('link', { name: 'Driver screen for Sample Upper Sanctuary', exact: true }).click();
   const drvDialog = page.getByRole('dialog', { name: 'Driver card: Sample Upper Sanctuary' });
   await expect(drvDialog).toContainText('サンプル神社本殿');
   await expect(drvDialog).toContainText('Pickup: Sample Park East Stand');
   await drvDialog.getByRole('button', { name: 'Close' }).click();
   await expect(drvDialog).toHaveCount(0);
 
-  // Secondary fares, watch-outs & operator links stay collapsed until expanded
-  const moreDisc = primaryCard.locator('details.travel-more');
-  await expect(moreDisc).not.toHaveAttribute('open', '');
-  await moreDisc.locator('summary').click();
-  await expect(moreDisc).toHaveAttribute('open', '');
-  const timetableLink = moreDisc.getByRole('link', { name: 'Sample timetable' });
+  await primaryCard.getByText('Steps & travel details', { exact: true }).click();
+  const timetableLink = primaryCard.getByRole('link', { name: 'Sample timetable' });
   await expect(timetableLink).toBeVisible();
 
   for (const el of [cardFromHere, p2pBtn, bookBtn, pickupBtn, dropBtn, timetableLink]) {
@@ -750,15 +716,15 @@ test('week overview and Tomorrow preview surface core plan, unbooked tentative c
 test('whole-app scan pass: place detail top actions, confirmed-card Directions from here, Halal quick bar, Places clear search and Info curbside card', async ({ page }) => {
   await unlock(page);
 
-  // 1. Confirmed booking card surfaces Directions from here + Copy Japanese upfront
+  // 1. Confirmed booking card surfaces directions and the Japanese driver screen
   const todayBk = page.locator('.booking-card').first();
   await expect(todayBk.getByRole('link', { name: 'Directions from here to Sample Tempura Counter' }))
     .toHaveAttribute('href', /destination=Sample%20Tempura%20Counter%20Osaka&travelmode=walking/);
-  await expect(todayBk.getByRole('button', { name: 'Copy Japanese name for Sample Tempura Counter' })).toBeVisible();
+  await expect(todayBk.getByRole('link', { name: 'Driver card for Sample Tempura Counter' })).toBeVisible();
 
   // 2. Day detail zone collapses Optional loop while Place detail puts Directions from here at top and verification in disclosure
   await page.goto(url('days/2030-05-08'));
-  const extDisc = page.locator('section.zone').first().locator('details.zone-ext-disc');
+  const extDisc = page.locator('section.zone').first().locator('details').filter({ has: page.getByText('Local tips', { exact: true }) });
   await expect(extDisc).not.toHaveAttribute('open', '');
   await extDisc.locator('summary').click();
   await expect(extDisc).toContainText('Sample backstreet coffee loop ba.');
@@ -807,41 +773,27 @@ test('whole-app scan pass: place detail top actions, confirmed-card Directions f
 test('First stop regression & leg-by-leg shop navigation: unbooked morning never routes to evening dinner while reservation stays visible', async ({ page }) => {
   await unlock(page);
 
-  // Day 2 has unbooked morning Zone 1 (9:00 to 12:30) and confirmed 18:00 dinner in Zone 3 (Sample Tempura Counter)
-  // Viewing Day 2 from another day (First stop) must route to Zone 1's morning target, NOT the 18:00 dinner
-  await page.goto(url('days/2030-05-08', 'asof=2030-05-07T10:00'));
-  const firstStep = page.locator('.next-step-card');
-  await expect(firstStep.locator('.eyebrow')).toContainText('First stop · 9:00 to 12:30');
-  await expect(firstStep.locator('.next-step-title')).toHaveText('Sample Station');
-  await expect(firstStep.locator('.next-step-title')).not.toContainText('Sample Tempura Counter');
-  await expect(firstStep.getByRole('link', { name: 'Directions from here to Sample Station' }))
-    .toHaveAttribute('href', /destination=Sample%20Station%20Osaka/);
-  // Confirmed dinner card remains prominently visible right below
-  const bkCard = page.locator('.booking-card').first();
-  await expect(bkCard).toBeVisible();
-  await expect(bkCard).toContainText('18:00 · Dinner');
-  await expect(bkCard).toContainText('Sample Tempura Counter');
-
-  // Viewing Day 2 during the morning (09:30) also routes Active now · Zone 1 to Sample Station, not dinner
-  await page.goto(url('days/2030-05-08', 'asof=2030-05-08T09:30'));
-  await expect(firstStep.locator('.eyebrow')).toContainText('Active now · Zone 1');
-  await expect(firstStep.locator('.next-step-title')).toHaveText('Sample Station');
-
-  // Selecting Zone 3 (?z=2) or viewing at dinner time (18:00) scopes the top card to Sample Tempura Counter
+  const timeline = page.getByRole('list', { name: 'Day itinerary' });
+  const firstStop = timeline.locator('section.zone').first();
+  const firstPin = firstStop.getByRole('link', { name: 'Directions from here to Sample Station' });
+  let morningOrder;
+  for (const time of ['2030-05-07T10:00', '2030-05-08T09:30', '2030-05-08T18:00']) {
+    await page.goto(url('days/2030-05-08', `asof=${time}`));
+    const order = await timeline.locator('.zone-title').allTextContents();
+    morningOrder ??= order;
+    expect(order).toEqual(morningOrder);
+    await expect(firstPin).toHaveAttribute('href', /destination=Sample%20Station%20Osaka/);
+    await expect(firstStop).not.toContainText('Sample Tempura Counter');
+    const booking = timeline.locator('.booking-card');
+    await expect(booking).toHaveCount(1);
+    await expect(booking).toContainText('18:00 · Dinner');
+  }
   await page.goto(url('days/2030-05-08?z=2', 'asof=2030-05-07T10:00'));
-  await expect(firstStep.locator('.eyebrow')).toContainText('Zone 3 · 17:30 to 21:00');
-  await expect(firstStep.locator('.next-step-title')).toHaveText('Sample Tempura Counter');
-  await expect(firstStep.getByRole('link', { name: 'Directions from here to Sample Tempura Counter' }))
-    .toHaveAttribute('href', /destination=Sample%20Tempura%20Counter%20Osaka/);
-
-  await page.goto(url('days/2030-05-08', 'asof=2030-05-08T18:00'));
-  await expect(firstStep.locator('.eyebrow')).toContainText('Active now · Zone 3');
-  await expect(firstStep.locator('.next-step-title')).toHaveText('Sample Tempura Counter');
+  await expect(page.locator('#zone-2')).toBeFocused();
+  await expect(timeline.locator('section.zone').nth(2).locator('.booking-card')).toContainText('Sample Tempura Counter');
 
   // Leg-by-leg shop sequence: Place detail provides both Directions from here and Point-to-point from previous stop
-  const shopDisc = page.locator('section.zone').first().locator('details.disclosure').filter({ hasText: 'Shop (1)' });
-  await shopDisc.locator('summary').click();
-  await shopDisc.locator('.row-link', { hasText: 'Sample Market ba' }).click();
+  await firstStop.locator('.row-link', { hasText: 'Sample Market ba' }).click();
   const detail = page.locator('.sheet, .inspector').filter({ hasText: 'Sample Market ba' });
   const fromHere = detail.getByRole('link', { name: 'Directions from here to Sample Market ba' });
   expect(await fromHere.getAttribute('href')).not.toContain('origin=');

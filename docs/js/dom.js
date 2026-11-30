@@ -65,7 +65,7 @@ export function ext(url, label, attrs = {}) {
 // Icons come from the design sprite (docs/icons.svg, a copy of design/prototype/icons.svg).
 const SPRITE = {
   sun: 'sun-max', calendar: 'calendar', fork: 'fork-knife', pin: 'mappin', info: 'info-circle',
-  chevronLeft: 'chevron-left', chevronRight: 'chevron-right', sidebar: 'sidebar', walk: 'figure-walk',
+  chevronLeft: 'chevron-left', chevronRight: 'chevron-right', chevronDown: 'chevron-down', sidebar: 'sidebar', walk: 'figure-walk',
   figureWalk: 'figure-walk', train: 'tram', car: 'car', bed: 'building-2', map: 'map', lock: 'lock',
   check: 'checkmark', search: 'magnifyingglass', xmark: 'xmark', link: 'link', moon: 'moon-stars',
   warning: 'exclamation-triangle', reload: 'arrow-clockwise', eye: 'eye', eyeSlash: 'eye-slash',
