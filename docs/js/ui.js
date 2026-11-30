@@ -1206,8 +1206,14 @@ function zoneCard(d, z, zi, v, bookings, spa, hasInbound, transfers) {
       /optional/i.test(z.badge || '') && !/optional/i.test(z.name) ? chip('Optional', 'plain') : null),
     h('h3', { class: 'zone-title', id: `zone-${zi}` }, z.name),
     summary ? h('p', { class: 'day-stop-summary' }, summary) : null,
-    !hasInbound && dest ? h('div', { class: 'day-action-row' },
-      dayMapAction(dest, destName, gt.mode || routeFallback?.mode || 'walking', 'Open arrival pin')) : null,
+    ((!hasInbound && dest) || z.links?.length || (dest && gt.route_origin)) ? h('div', { class: 'day-action-row' },
+      !hasInbound && dest ? dayMapAction(dest, destName, gt.mode || routeFallback?.mode || 'walking',
+        gt.route_origin ? 'From here' : 'Open arrival pin') : null,
+      dest && gt.route_origin ? ext(routeDirUrl(gt.route_origin, dest, gt.mode || 'walking'),
+        [icon('walk'), h('span', null, gt.route_label || 'Point-to-point')],
+        { class: 'btn btn-gray btn-small' }) : null,
+      (z.links || []).filter((item) => item?.url && item.label).map((item) =>
+        ext(item.url, [icon('link'), h('span', null, item.label)], { class: 'btn btn-gray btn-small' }))) : null,
     bookings.length ? h('div', { class: 'zone-confirmed' }, bookings.map((b) =>
       confirmedBookingCard(b, { day: d, v, inTimeline: true }))) : null,
     transfers,
