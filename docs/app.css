@@ -534,7 +534,7 @@ html[data-ax] .md-row-fields { grid-template-columns: minmax(0, 1fr); }
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--tint);
+  background: var(--day-stop-accent);
 }
 .day-timeline-item:last-child { padding-bottom: 0; }
 .day-stop, .day-leg {
@@ -546,17 +546,32 @@ html[data-ax] .md-row-fields { grid-template-columns: minmax(0, 1fr); }
   display: grid;
   gap: var(--space-2);
   padding: var(--space-4);
-  background: var(--bg-grouped-secondary);
+  background: var(--day-stop-surface);
+  border-block-start: 2px solid var(--day-stop-accent);
   box-shadow: 0 0 0 var(--hairline) var(--card-edge);
 }
 .day-stop-meta, .day-action-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .day-stop-meta .meta, .day-stop-summary, .day-leg-summary { margin: 0; }
+.day-stop-meta .meta {
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--day-stop-detail);
+  color: var(--day-stop-accent);
+  font-weight: var(--fw-semibold);
+}
 .day-stop-summary, .day-leg-summary { color: var(--label-secondary); font-size: var(--fs-subheadline); line-height: var(--lh-subheadline); }
 .day-action-row:empty, .day-stop-meta:empty { display: none; }
 .day-action-row .btn { min-width: var(--hit); text-align: start; }
-.day-leg.is-recommended { display: grid; gap: var(--space-2); padding: var(--space-3); background: var(--bg-grouped-tertiary); }
+.day-leg.is-recommended {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-inline-start: 3px solid var(--day-travel-accent);
+  background: var(--day-travel-surface);
+}
 .day-leg-title { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--fs-headline); line-height: var(--lh-headline); }
-.day-leg-title .icon { flex: none; color: var(--tint); }
+.day-leg-title, .day-leg-title .icon { color: var(--day-travel-accent); }
+.day-leg-title .icon { flex: none; }
 .day-disclosure { margin: 0; }
 .day-disclosure-body { display: grid; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3); }
 .day-disclosure-body > .text-btn { justify-self: start; min-width: var(--hit); }
@@ -565,3 +580,42 @@ html[data-ax] .md-row-fields { grid-template-columns: minmax(0, 1fr); }
 .day-place-row .row-link { justify-content: space-between; min-height: var(--hit); }
 .day-place-row .row-title { min-width: 0; overflow-wrap: anywhere; }
 .day-timeline-view .zone-confirmed { display: grid; gap: var(--space-2); margin: var(--space-2) 0; border: 0; }
+
+.day-stop .day-place-list, .day-stop .day-disclosure { background: var(--day-stop-detail); }
+.day-stop > .day-disclosure > summary { color: var(--day-stop-accent); }
+.day-leg.is-recommended > .day-disclosure, .day-leg.is-recommended > .day-action-row > .btn-tinted {
+  background: var(--day-travel-detail);
+}
+.day-leg.is-recommended > .day-disclosure > summary, .day-leg.is-recommended > .day-action-row > .btn-tinted {
+  color: var(--day-travel-accent);
+}
+.day-leg.is-variant > .day-disclosure {
+  border-inline-start: 3px solid var(--day-option-accent);
+  background: var(--day-option-surface);
+}
+.day-leg.is-variant > .day-disclosure > summary { color: var(--day-option-accent); }
+.day-timeline .booking-card {
+  border-inline-start: 3px solid var(--day-booking-accent);
+  background: var(--day-booking-surface);
+}
+.day-timeline .booking-card .chip.ev-certified, .day-timeline .booking-disclosure {
+  color: var(--day-booking-accent);
+  background: var(--day-booking-detail);
+}
+.day-timeline .booking-disclosure > summary { color: var(--day-booking-accent); }
+.day-timeline-view > .day-disclosure { background: var(--day-notes-surface); }
+.day-timeline-view > .day-disclosure > summary { color: var(--day-notes-accent); }
+.day-leg.is-recommended > .day-action-row > .btn-gray {
+  background: var(--day-travel-surface);
+  color: var(--day-travel-accent);
+  box-shadow: inset 0 0 0 1px var(--day-travel-accent);
+}
+.day-leg.is-variant > .day-disclosure .day-action-row > .btn {
+  background: var(--day-option-surface);
+  color: var(--day-option-accent);
+  box-shadow: inset 0 0 0 1px var(--day-option-accent);
+}
+.day-timeline .booking-card .from-here-row > .btn {
+  background: var(--day-booking-detail);
+  color: var(--day-booking-accent);
+}
