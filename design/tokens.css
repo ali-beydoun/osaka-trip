@@ -132,6 +132,21 @@
   --scrim: rgba(28,28,30,0.32);
   --material-alpha: 0.84;                /* bars are mostly opaque so they separate from content */
   --theme-color: #F3F1EC;                /* mirrored into <meta name="theme-color"> by theme.js */
+
+  /* Day itinerary surfaces and readable section accents. */
+  --day-stop-surface: #FFFCF7;
+  --day-stop-detail: #F5EDDF;
+  --day-stop-accent: #775520;
+  --day-travel-surface: #E8F1FD;
+  --day-travel-detail: #D9E8FA;
+  --day-travel-accent: #234D88;
+  --day-booking-surface: #E7F4EB;
+  --day-booking-detail: #D5EBDB;
+  --day-booking-accent: #235B3B;
+  --day-option-surface: #F0EAF7;
+  --day-option-accent: #614379;
+  --day-notes-surface: #E7E5E0;
+  --day-notes-accent: #4D4D57;
 }
 
 /* ---------- Dark appearance (chosen, or Automatic on a dark device) ----------
@@ -178,6 +193,20 @@
   --shadow-card: 0 1px 2px rgba(0,0,0,0.3);
   --material-alpha: 0.88;
   --theme-color: #111113;
+
+  --day-stop-surface: #2B2621;
+  --day-stop-detail: #3A3025;
+  --day-stop-accent: #F1CC91;
+  --day-travel-surface: #20334A;
+  --day-travel-detail: #23374F;
+  --day-travel-accent: #C7E1FF;
+  --day-booking-surface: #20382D;
+  --day-booking-detail: #253C31;
+  --day-booking-accent: #B7E8C4;
+  --day-option-surface: #392C45;
+  --day-option-accent: #E2CAF6;
+  --day-notes-surface: #292930;
+  --day-notes-accent: #D6D3DF;
 }
 
 /* ---------- Increase Contrast ---------- */
