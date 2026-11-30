@@ -4,9 +4,13 @@
 import fs from 'node:fs';
 import { webkit } from '@playwright/test';
 import { serve } from './serve.mjs';
-import { KEYS_FILE } from './paths.mjs';
+import { KEYS_FILE, SITE_DIR } from './paths.mjs';
+import { b64uDecode, gunzipToJson, importRawKey, open } from '../docs/js/vault.js';
 
 const keys = JSON.parse(fs.readFileSync(KEYS_FILE, 'utf8'));
+const ciphertext = JSON.parse(fs.readFileSync(`${SITE_DIR}/data/trip.enc.json`, 'utf8'));
+const expected = await gunzipToJson(await open(await importRawKey(b64uDecode(keys.rawKey)), ciphertext));
+const expectedCards = expected.days.map((day) => day.travel_cards?.length || 0);
 // SMOKE_BASE=https://osaka.alibeydoun.info/ runs against the live site instead of a local server.
 const server = process.env.SMOKE_BASE ? null : await serve(0);
 const origin = process.env.SMOKE_BASE || `http://127.0.0.1:${server.address().port}/`;
@@ -48,7 +52,7 @@ for (const viewport of [{ width: 393, height: 852 }, { width: 1366, height: 1024
     const r = await page.evaluate((isDay2) => {
       const filledVisible = [...document.querySelectorAll('.btn-filled')].filter((el) => el.offsetParent !== null).length;
       for (const det of document.querySelectorAll('details')) {
-        if (det.querySelector('.spa-item') || det.closest('#day-travel')) det.open = true;
+        if (det.querySelector('.spa-item') || det.closest('.day-timeline .travel-card')) det.open = true;
       }
       const over = document.documentElement.scrollWidth - document.documentElement.clientWidth;
       const spaStats = isDay2 ? {
@@ -58,15 +62,14 @@ for (const viewport of [{ width: 393, height: 852 }, { width: 1366, height: 1024
         smallTargets: [...document.querySelectorAll('.spa-item .text-btn, .row:has(.spa-item) .row-go')]
           .filter((el) => { const b = el.getBoundingClientRect(); return Math.round(b.width) < 44 || Math.round(b.height) < 44; }).length,
         firstStopNotDinner: Boolean(
-          document.querySelector('.next-step-title')?.textContent
-          && document.querySelector('.booking-venue')?.textContent
-          && !document.querySelector('.booking-venue').textContent.includes(document.querySelector('.next-step-title').textContent.trim())
-          && document.querySelectorAll('.booking-card').length === 1
+          document.querySelector('.day-timeline .zone .day-action-row a[href]')
+          && document.querySelector('.day-timeline .zone .booking-card') !== document.querySelector('.day-timeline .zone')?.querySelector('.booking-card')
+          && document.querySelectorAll('.day-timeline .booking-card').length === 1
         ),
         overflowPx: over,
       } : null;
-      const travelCount = document.querySelectorAll('#day-travel .travel-card').length;
-      const travelSmall = [...document.querySelectorAll('#day-travel .travel-card .btn, #day-travel .travel-card .text-btn')]
+      const travelCount = document.querySelectorAll('.day-timeline .travel-card').length;
+      const travelSmall = [...document.querySelectorAll('.day-timeline .travel-card .btn, .day-timeline .travel-card .text-btn')]
         .filter((el) => el.offsetParent !== null)
         .filter((el) => { const b = el.getBoundingClientRect(); return Math.round(b.width) < 44 || Math.round(b.height) < 44; }).length;
       const bareJaNodes = [];
@@ -79,7 +82,7 @@ for (const viewport of [{ width: 393, height: 852 }, { width: 1366, height: 1024
       }
       return {
         over,
-        rows: document.querySelectorAll('.row, .md-row, .flow-item').length,
+        rows: document.querySelectorAll('.row, .md-row, .day-stop').length,
         bad: document.body.innerText.includes('undefined') || document.body.innerText.includes('[object Object]'),
         spaStats,
         travelCount,
@@ -120,18 +123,8 @@ for (const res of results) {
     || res.day2SpaExpanded.options !== 11
     || res.day2SpaExpanded.smallTargets !== 0
     || res.day2SpaExpanded.firstStopNotDinner !== true
-    || res.travelCardsByDay?.day1 !== 1
-    || res.travelCardsByDay?.day2 !== 2
-    || res.travelCardsByDay?.day3 !== 3
-    || res.travelCardsByDay?.day4 !== 4
-    || res.travelCardsByDay?.day5 !== 2
-    || res.travelCardsByDay?.day6 !== 1
-    || res.travelCardsByDay?.day7 !== 4
-    || res.travelCardsByDay?.day8 !== 3
-    || res.travelCardsByDay?.day9 !== 4
-    || res.travelCardsByDay?.day10 !== 2
-    || res.travelCardsByDay?.day11 !== 1
-    || res.travelCardsTotal !== 27
+    || expectedCards.some((count, index) => (res.travelCardsByDay[`day${index + 1}`] || 0) !== count)
+    || res.travelCardsTotal !== expectedCards.reduce((total, count) => total + count, 0)
     || res.travelSmallTargets !== 0
   ) {
     console.error(`Smoke assertion failed for viewport ${res.viewport}`);
