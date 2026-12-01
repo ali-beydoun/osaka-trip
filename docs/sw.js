@@ -1,6 +1,6 @@
 // Offline support. Caches only the public app shell and the ENCRYPTED trip file.
 // Decrypted trip data is never written to any cache or storage by this worker.
-const REV = '20261130T021534Z';
+const REV = '20261201T123913Z';
 const CACHE = `osaka-${REV}`;
 const SHELL = [
   './',
